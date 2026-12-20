@@ -1,0 +1,8 @@
+# Local secrets / scratch
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+.pw-tmp/
+node_modules/
