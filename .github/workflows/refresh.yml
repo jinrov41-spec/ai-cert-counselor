@@ -1,0 +1,47 @@
+name: Refresh weekly GenRank snapshot
+
+on:
+  schedule:
+    - cron: "0 0 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: refresh-genrank-snapshot
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch GenRank API v2 snapshot
+        env:
+          GENRANK_API_KEY: ${{ secrets.GENRANK_API_KEY }}
+        run: python3 scripts/fetch_genrank.py --out-dir data --weeks 9 --min-interval 2.1
+      - name: Validate snapshot
+        run: python3 scripts/verify_snapshot.py data/week-latest.json
+      - name: Commit and push only when the snapshot changed
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/
+          if git diff --cached --quiet; then
+            echo "Snapshot unchanged; nothing to commit."
+            exit 0
+          fi
+          WEEK=$(python3 -c "import json;d=json.load(open('data/week-latest.json'));print(d['week_start'])")
+          LABEL=$(python3 -c "import json;d=json.load(open('data/week-latest.json'));print(d['week_label'])")
+          git commit -m "data: GenRank weekly snapshot ${LABEL} (week of ${WEEK})"
+          git push
