@@ -1,5 +1,5 @@
-AI 자격증 상담소 — 스냅샷 검증 보고서  (verify_snapshot.py 2.0 · 2026-12-21 11:50 KST)
-대상: data/week-latest.json · sha256 f0d2fb67690a7ceebd4ceb9cd0159677a73a7746f9c47ce54a81aa2d3f10a0a0 · 481,719 bytes
+AI 자격증 상담소 — 스냅샷 검증 보고서  (verify_snapshot.py 2.0 · 2026-12-21 12:57 KST)
+대상: data/week-latest.json · sha256 0b859ef9350cb7b82d96fa28baed5e3fe464294a221605b5c76160831125e861 · 481,719 bytes
 측정 주 2026-52 (2026-12-20) · 방법론 v7.2 · run 28667522-4104-43ce-851a-42b1b7158589
 원본 응답: data/raw/2026-12-20 — 25개 파일 · provenance ETag·SHA-256 기록
 RESULT: 136/136 checks passed
@@ -38,31 +38,31 @@ RESULT: 136/136 checks passed
   academy  D6  ⑥ 카테고리 4주 인용               = 73건 중 공공·공식 6건(8%)                             ← GET /categories/services-education-certification/citations · types[].by_model[].responses  OK
 
 [원본 응답 파일]  — data/raw/2026-12-20/
-  01  01_models.json  GET /models?language=ko  HTTP 200  sha256 0ec1b1fb5e55e5c3…  4258B  ETag "lwRJ0Ka1pl2gztGoQqmS6qh7"
-  02  02_methodology.json  GET /methodology?language=ko  HTTP 200  sha256 430d941518f28c14…  16712B  ETag "QNTPt6e3WYtGL4CGMWyaJ59V"
-  03  03_runs__weeks-4.json  GET /runs?language=ko&weeks=4  HTTP 200  sha256 45b3273b9645fb9d…  1625B  ETag "rvvxNEz74WOQCQ5sAly0Q5WZ"
-  04  04_categories__q-학습.json  GET /categories?language=ko&q=%ED%95%99%EC%8A%B5  HTTP 200  sha256 5d41ea32b69215c5…  4911B  ETag "9Oaha-haix2xw98PXsZp4dKQ"
-  05  05_categories__activities-learning__questions__limit-200.json  GET /categories/activities-learning/questions?language=ko&limit=200  HTTP 200  sha256 a8e90ce0ef8c0e4e…  4459B  ETag "3jQAg_8H8eqHG95ddgVc3EBr"
-  06  06_categories__q-자격증.json  GET /categories?language=ko&q=%EC%9E%90%EA%B2%A9%EC%A6%9D  HTTP 200  sha256 79baaaa57d2123ba…  1978B  ETag "rWouKJy9mx_anySPDvE8h73O"
-  07  07_categories__services-education-certification__questions__limit-200.json  GET /categories/services-education-certification/questions?language=ko&limit=200  HTTP 200  sha256 1dc3525635dbf568…  4192B  ETag "1p_AR9OtkUZUQq5kEB8cOHaL"
-  08  08_categories__activities-learning.json  GET /categories/activities-learning?language=ko  HTTP 200  sha256 c16288716db96b53…  984B  ETag "25z5oDX6aSykdR7239Ae96wX"
-  09  09_categories__activities-learning__rankings__limit-30.json  GET /categories/activities-learning/rankings?language=ko&limit=30  HTTP 200  sha256 16ccb091f3a709aa…  4829B  ETag "7iyaYL8vdpmmgEHlqV85YpwO"
-  10  10_categories__activities-learning__matrix__limit-15.json  GET /categories/activities-learning/matrix?language=ko&limit=15  HTTP 200  sha256 00c223229685c3cc…  9426B  ETag "jsr6-DRR5FMTIsjMA2duYPwU"
-  11  11_categories__activities-learning__graph.json  GET /categories/activities-learning/graph?language=ko  HTTP 200  sha256 b1a9e4ea6aebf409…  77973B  ETag "otVcCUC6s2egUVAY7jJ8pGVO"
-  12  12_categories__activities-learning__citations__limit-15__urls-2.json  GET /categories/activities-learning/citations?language=ko&limit=15&urls=2  HTTP 200  sha256 a0ca38515c61ccc9…  18179B  ETag "va0-XtdI_Ob0YIY4enY60eBO"
-  13  13_categories__services-education-certification.json  GET /categories/services-education-certification?language=ko  HTTP 200  sha256 bbfced73162a33af…  1100B  ETag "jXAlDAd8k9zOFwH_kGPQAUMv"
-  14  14_categories__services-education-certification__rankings__limit-30.json  GET /categories/services-education-certification/rankings?language=ko&limit=30  HTTP 200  sha256 77bda00a89c24abd…  4953B  ETag "5r4ZmTm221jV19JCghzgUvwz"
-  15  15_categories__services-education-certification__matrix__limit-15.json  GET /categories/services-education-certification/matrix?language=ko&limit=15  HTTP 200  sha256 0e3653740b161b3a…  9453B  ETag "rwGFe3mBrfDRsqCGjCMBZlOQ"
-  16  16_categories__services-education-certification__graph.json  GET /categories/services-education-certification/graph?language=ko  HTTP 200  sha256 85cfb23e07d17487…  46681B  ETag "QSBny0AqUbt_pqAhfyzqfQHH"
-  17  17_categories__services-education-certification__citations__limit-15__urls-2.json  GET /categories/services-education-certification/citations?language=ko&limit=15&urls=2  HTTP 200  sha256 d6a1a574e50f1cf4…  18662B  ETag "8GoyvRpwwTlTIVvlqaV5-22s"
-  18  18_questions__learning-best-general__results.json  GET /questions/learning-best-general/results?language=ko  HTTP 200  sha256 510a49643012d6b8…  109403B  ETag "CRX2QcDvY5bYVRMP1fLs3Xul"
-  19  19_questions__learning-best-general__history__weeks-9.json  GET /questions/learning-best-general/history?language=ko&weeks=9  HTTP 200  sha256 1400186784011ea6…  96428B  ETag "yt6p7OtcvyYL9hKk9Lt96bka"
-  20  20_questions__learning-choose-general__results.json  GET /questions/learning-choose-general/results?language=ko  HTTP 200  sha256 04def0c64c2dfb65…  48358B  ETag "Grg7dBDwCWJ2Cooq0OYX4TEg"
-  21  21_questions__learning-choose-general__history__weeks-9.json  GET /questions/learning-choose-general/history?language=ko&weeks=9  HTTP 200  sha256 f744ceb379147d60…  96302B  ETag "9UcmwiJ1K1a7-kuVtQvEXCsv"
-  22  22_questions__learning-best-general-2__results.json  GET /questions/learning-best-general-2/results?language=ko  HTTP 200  sha256 3e777052f2a69d3c…  117891B  ETag "gaysz4WeN1RvCvKbYqeGNJpK"
-  23  23_questions__learning-best-general-2__history__weeks-9.json  GET /questions/learning-best-general-2/history?language=ko&weeks=9  HTTP 200  sha256 9ba45a35fcde8ced…  96142B  ETag "qDRWtKpoAju-tiSODFwrdBG-"
-  24  24_questions__education-best-general-3__results.json  GET /questions/education-best-general-3/results?language=ko  HTTP 200  sha256 b5cd61226903140f…  153087B  ETag "CY4K3NCVrm_Z3v9Dwn2f6WVa"
-  25  25_questions__education-best-general-3__history__weeks-9.json  GET /questions/education-best-general-3/history?language=ko&weeks=9  HTTP 200  sha256 6a3b69b2f8c15778…  96929B  ETag "8Fz1CXkt6s7qTseIFky-khmT"
+  01  01_models.json  GET /models?language=ko  HTTP 200  sha256 50e0bc6e4d4039e6…  4258B  ETag "lwRJ0Ka1pl2gztGoQqmS6qh7"
+  02  02_methodology.json  GET /methodology?language=ko  HTTP 200  sha256 b84b53cc601115ab…  16712B  ETag "QNTPt6e3WYtGL4CGMWyaJ59V"
+  03  03_runs__weeks-4.json  GET /runs?language=ko&weeks=4  HTTP 200  sha256 e7767732692ebaff…  1625B  ETag "rvvxNEz74WOQCQ5sAly0Q5WZ"
+  04  04_categories__q-학습.json  GET /categories?language=ko&q=%ED%95%99%EC%8A%B5  HTTP 200  sha256 271983b8bb40d91a…  4911B  ETag "9Oaha-haix2xw98PXsZp4dKQ"
+  05  05_categories__activities-learning__questions__limit-200.json  GET /categories/activities-learning/questions?language=ko&limit=200  HTTP 200  sha256 f1e3f890d46c90ce…  4459B  ETag "3jQAg_8H8eqHG95ddgVc3EBr"
+  06  06_categories__q-자격증.json  GET /categories?language=ko&q=%EC%9E%90%EA%B2%A9%EC%A6%9D  HTTP 200  sha256 b537d4661caf112d…  1978B  ETag "rWouKJy9mx_anySPDvE8h73O"
+  07  07_categories__services-education-certification__questions__limit-200.json  GET /categories/services-education-certification/questions?language=ko&limit=200  HTTP 200  sha256 6af33a39983dce87…  4192B  ETag "1p_AR9OtkUZUQq5kEB8cOHaL"
+  08  08_categories__activities-learning.json  GET /categories/activities-learning?language=ko  HTTP 200  sha256 c2828bbdd24893a1…  984B  ETag "25z5oDX6aSykdR7239Ae96wX"
+  09  09_categories__activities-learning__rankings__limit-30.json  GET /categories/activities-learning/rankings?language=ko&limit=30  HTTP 200  sha256 e85be6965a7f13a1…  4829B  ETag "7iyaYL8vdpmmgEHlqV85YpwO"
+  10  10_categories__activities-learning__matrix__limit-15.json  GET /categories/activities-learning/matrix?language=ko&limit=15  HTTP 200  sha256 8b036a5b4d274a72…  9426B  ETag "jsr6-DRR5FMTIsjMA2duYPwU"
+  11  11_categories__activities-learning__graph.json  GET /categories/activities-learning/graph?language=ko  HTTP 200  sha256 9ef1f99c7afc32bd…  77973B  ETag "otVcCUC6s2egUVAY7jJ8pGVO"
+  12  12_categories__activities-learning__citations__limit-15__urls-2.json  GET /categories/activities-learning/citations?language=ko&limit=15&urls=2  HTTP 200  sha256 269c9289b89fedd2…  18179B  ETag "va0-XtdI_Ob0YIY4enY60eBO"
+  13  13_categories__services-education-certification.json  GET /categories/services-education-certification?language=ko  HTTP 200  sha256 9f3c92cc47d6e31a…  1100B  ETag "jXAlDAd8k9zOFwH_kGPQAUMv"
+  14  14_categories__services-education-certification__rankings__limit-30.json  GET /categories/services-education-certification/rankings?language=ko&limit=30  HTTP 200  sha256 92bbdc2d8202ecbb…  4953B  ETag "5r4ZmTm221jV19JCghzgUvwz"
+  15  15_categories__services-education-certification__matrix__limit-15.json  GET /categories/services-education-certification/matrix?language=ko&limit=15  HTTP 200  sha256 1c2bd06ed32d4d02…  9453B  ETag "rwGFe3mBrfDRsqCGjCMBZlOQ"
+  16  16_categories__services-education-certification__graph.json  GET /categories/services-education-certification/graph?language=ko  HTTP 200  sha256 c8d300f10c907711…  46681B  ETag "QSBny0AqUbt_pqAhfyzqfQHH"
+  17  17_categories__services-education-certification__citations__limit-15__urls-2.json  GET /categories/services-education-certification/citations?language=ko&limit=15&urls=2  HTTP 200  sha256 ffe1f2e51399af42…  18662B  ETag "8GoyvRpwwTlTIVvlqaV5-22s"
+  18  18_questions__learning-best-general__results.json  GET /questions/learning-best-general/results?language=ko  HTTP 200  sha256 93180c0c67d6a68c…  109403B  ETag "CRX2QcDvY5bYVRMP1fLs3Xul"
+  19  19_questions__learning-best-general__history__weeks-9.json  GET /questions/learning-best-general/history?language=ko&weeks=9  HTTP 200  sha256 5b1cc5efb12ffe05…  96428B  ETag "yt6p7OtcvyYL9hKk9Lt96bka"
+  20  20_questions__learning-choose-general__results.json  GET /questions/learning-choose-general/results?language=ko  HTTP 200  sha256 a1b5146f27283b46…  48358B  ETag "Grg7dBDwCWJ2Cooq0OYX4TEg"
+  21  21_questions__learning-choose-general__history__weeks-9.json  GET /questions/learning-choose-general/history?language=ko&weeks=9  HTTP 200  sha256 e610ff7eb07cf7c1…  96302B  ETag "9UcmwiJ1K1a7-kuVtQvEXCsv"
+  22  22_questions__learning-best-general-2__results.json  GET /questions/learning-best-general-2/results?language=ko  HTTP 200  sha256 155cad88bacf8b82…  117891B  ETag "gaysz4WeN1RvCvKbYqeGNJpK"
+  23  23_questions__learning-best-general-2__history__weeks-9.json  GET /questions/learning-best-general-2/history?language=ko&weeks=9  HTTP 200  sha256 64794a686d9b3a71…  96142B  ETag "qDRWtKpoAju-tiSODFwrdBG-"
+  24  24_questions__education-best-general-3__results.json  GET /questions/education-best-general-3/results?language=ko  HTTP 200  sha256 fc6b5f5460a5b716…  153087B  ETag "CY4K3NCVrm_Z3v9Dwn2f6WVa"
+  25  25_questions__education-best-general-3__history__weeks-9.json  GET /questions/education-best-general-3/history?language=ko&weeks=9  HTTP 200  sha256 162e8d3a84a59fff…  96929B  ETag "8Fz1CXkt6s7qTseIFky-khmT"
 
 [판정 입력 재계산 · 기본 자격증]
   office   컴퓨터활용능력 1급  A=2 (합의) · B=weak (이번 주 답변 인용 3/23 = 13%) · T=1 (mid)
