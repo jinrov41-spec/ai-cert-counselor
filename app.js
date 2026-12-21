@@ -23,10 +23,10 @@
     other: '기타',
   };
   const GROUPS = [
-    { id: 'official', label: '공공·공식', types: ['public', 'reference'], color: '#1f6b4f' },
-    { id: 'portal', label: '포털·블로그·언론', types: ['portal', 'media'], color: '#d07a2c' },
-    { id: 'community', label: '커뮤니티·소셜', types: ['community', 'social'], color: '#8a5ea8' },
-    { id: 'other', label: '기타', types: ['directory', 'shopping', 'other'], color: '#b9b1a2' },
+    { id: 'official', label: '공공·공식', short: '공공·공식', types: ['public', 'reference'], color: '#1f6b4f' },
+    { id: 'portal', label: '포털·블로그·언론', short: '포털·블로그', types: ['portal', 'media'], color: '#d07a2c' },
+    { id: 'community', label: '커뮤니티·소셜', short: '커뮤니티', types: ['community', 'social'], color: '#8a5ea8' },
+    { id: 'other', label: '기타', short: '기타', types: ['directory', 'shopping', 'other'], color: '#b9b1a2' },
   ];
   const SERIES_COLORS = ['#2a6f97', '#c9643b', '#2e9e4f', '#5b5fbf', '#c79a1e', '#8e6bb0'];
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -91,7 +91,8 @@
   }
   function renderInlineMd(text) {
     let out = escapeHtml(text);
-    out = out.replace(/\[([^\]\n]{1,160})\]\((https?:\/\/[^\s)]+)\)/g, (m, label, href) => {
+    // link labels may contain one level of nested brackets: [4] [[자격증] 공인중개사 …](url)
+    out = out.replace(/\[((?:[^\[\]\n]|\[[^\[\]\n]*\]){1,240})\]\((https?:\/\/[^\s)]+)\)/g, (m, label, href) => {
       const clean = escapeHtml(cleanUrl(href.replace(/&amp;/g, '&')));
       return `<a href="${clean}" target="_blank" rel="noopener noreferrer">${label}</a>`;
     });
@@ -450,18 +451,11 @@
     const week = data.week_start || '';
     const label = data.week_label || '';
     const issue = `측정 주 ${label} (${week}) · 출처: GenRank.com`;
-    setText('issue-top', `제 ${label}호 · 측정 주 ${label} (${week}) · 출처: GenRank.com`);
+    setText('issue-top', `제 ${label}호 · 출처: GenRank.com`);
     setText('issue-week', issue);
-    setText('footer-attrib', `${issue} · 방법론 v${(data.methodology && data.methodology.current && data.methodology.current.version) || '—'}`);
-    setText('fact-week', `${label} (${week})`);
-    const modelNames = masterModels().map((m) => modelMeta(m.model_id).label).filter(Boolean);
-    if (modelNames.length) setText('fact-models', modelNames.join(' · '));
     const mv = (data.methodology && data.methodology.current && data.methodology.current.version) || '—';
-    setText('fact-source', `GenRank.com API v2 · 방법론 v${mv}`);
+    setText('footer-fine', `방법론 v${mv} · 서버·로그인·개인정보 수집 없음.`);
     document.title = `AI 자격증 상담소 — 학원비 내기 전에 AI 6곳에 먼저 물어봤다 (측정 주 ${label} · 출처: GenRank.com)`;
-    setText('footer-fine',
-      `서버·로그인·개인정보 수집 없음(정적 JSON 1개) · 질문별 응답 수는 흐름 참고용.`
-    );
   }
   function setText(id, text) {
     const el = document.getElementById(id);
@@ -478,40 +472,57 @@
   }
 
   /* ------------------------------------------------------------ scenario cards */
+  /* 다수 1순위 자격증 + 실제 동의한 AI 수(N/6곳 1픽).
+     ‘1순위 ChatGPT … 외 5곳’처럼 한 AI의 답을 6곳 전체 합의로 오독하지 않게 고친다. */
+  function scenarioPreview(sc) {
+    const c = buildContext(sc);
+    const picks = ((sc.derived && sc.derived.first_picks) || []).filter((p) => p.first && p.first.name);
+    const total = picks.length || c.models.length || 6;
+    const ranked = firstPickCounts(c);
+    const top = ranked[0];
+    if (!top) return null;
+    const tied = ranked.filter((r) => r !== top && r.count === top.count);
+    const variants = ranked.filter((r) => r !== top && r.count < top.count && isVariantOf(r.name, top.name));
+    const vCount = variants.reduce((a, r) => a + r.count, 0);
+    const combined = top.count + vCount;
+    let meta;
+    if (top.count >= total) meta = `${total}/${total}곳 1픽 · 만장일치`;
+    else if (vCount > 0 && combined >= total) meta = `${top.count}/${total}곳 1픽 · 합쳐 ${total}곳`;
+    else if (vCount > 0) meta = `${top.count}/${total}곳 1픽 · 합쳐 ${combined}곳`;
+    else if (tied.length) meta = `${top.count}/${total}곳 1픽 · 공동 ${tied.length + 1}개`;
+    else meta = `${top.count}/${total}곳 1픽`;
+    const detail = ranked.filter((r) => r.count > 0).map((r) => `${r.name} ${r.count}곳`).join(' · ');
+    const extra = variants.length ? ` (표기 다른 ‘${variants.map((r) => r.name).join('·')}’ ${vCount}곳을 합치면 ${combined}곳)` : '';
+    return { name: top.name, meta, title: `1순위: ${detail}${extra}` };
+  }
   function renderScenarioCards() {
     const grid = document.getElementById('scenario-grid');
-    const extGrid = document.getElementById('extended-grid');
     grid.textContent = '';
-    extGrid.textContent = '';
     for (const sc of state.data.scenarios) {
-      const preview = [];
-      const picks = ((sc.derived && sc.derived.first_picks) || []).filter((p) => p.first && p.first.name);
-      for (const p of picks.slice(0, 3)) {
-        preview.push(h('span', { class: 'sc-pick' },
-          h('b', { text: '1순위' }),
-          h('span', { class: 'sc-ai', text: modelMeta(p.model_id).label }),
-          h('span', { text: p.first.name })
-        ));
-      }
-      const more = picks.length > 1 ? h('span', { class: 'sc-more', text: `외 ${picks.length - 1}곳` }) : null;
+      const preview = scenarioPreview(sc);
       const active = sc.id === state.scenarioId;
       const card = h('button', {
         type: 'button',
-        class: `scenario-card ${sc.group === 'extended' ? 'is-extended' : ''} ${active ? 'is-active' : ''}`.trim(),
+        class: `scenario-card ${active ? 'is-active' : ''}`.trim(),
         dataset: { scenario: sc.id },
         'aria-pressed': active ? 'true' : 'false',
+        'aria-label': `${sc.label} 상황 — ${preview ? `1순위 ${preview.name}, ${preview.meta}` : '첫 추천 준비 중'}`,
+        title: preview ? preview.title : null,
         onclick: () => setScenario(sc.id),
       },
-        h('span', { class: 'sc-num', text: sc.number || '' }),
-        h('span', { class: 'sc-body' },
-          h('span', { class: 'sc-eyebrow', text: sc.eyebrow || '' }),
-          h('span', { class: 'sc-label', text: sc.label || sc.headline }),
-          h('span', { class: 'sc-q', text: `“${(sc.question && sc.question.text) || sc.headline}”` }),
-          h('span', { class: 'sc-preview' }, preview.length ? [...preview, more] : h('span', { class: 'sc-pick', text: '첫 추천 데이터 준비 중' })),
-          h('span', { class: 'sc-cta', text: active ? '보고 있는 중 ●' : '리포트 보기 →' })
-        )
+        h('span', { class: 'sc-head' },
+          h('span', { class: 'sc-num', text: sc.number || '' }),
+          h('span', { class: 'sc-label', text: sc.label || sc.headline })
+        ),
+        preview ? [
+          h('span', { class: 'sc-cert', text: preview.name }),
+          h('span', { class: 'sc-meta', text: preview.meta })
+        ] : [
+          h('span', { class: 'sc-cert is-empty', text: '데이터 준비 중' }),
+          h('span', { class: 'sc-meta', text: ' ' })
+        ]
       );
-      (sc.group === 'extended' ? extGrid : grid).appendChild(card);
+      grid.appendChild(card);
     }
   }
   function setScenario(id) {
@@ -547,24 +558,19 @@
       return;
     }
 
-    /* --- head: kicker → question → meta → 결제 전 3신호 verdict card --- */
+    /* --- head: question → meta → 결제 전 3신호 verdict card --- */
     const head = h('header', { class: 'report-head' },
-      h('p', { class: 'report-kicker', text: `${sc.number || ''} · ${sc.eyebrow || sc.label}` }),
       h('h2', { class: 'report-q', text: `“${sc.question.text}”` }),
       h('p', { class: 'report-meta' },
-        h('strong', { text: weekLine }), ' · 출처: GenRank.com · ',
-        `방법론 v${sc.methodology_version || '—'} · 4주 ${shortDate((sc.cells_4w && sc.cells_4w.from_week) || '')}~${shortDate((sc.cells_4w && sc.cells_4w.to_week) || '')} · AI ${c.models.length}곳`
+        h('strong', { text: weekLine }), ' · 출처: GenRank.com'
       ),
       h('div', { id: 'verdict-slot' })
     );
     reportEl.appendChild(head);
     renderVerdict();
 
-    /* --- insight line (1-2 lines, also used as the screen-reader status) --- */
+    /* --- screen-reader status (the visible insight line was folded into the verdict card) --- */
     const insight = buildInsight(c);
-    if (insight.length) {
-      reportEl.appendChild(h('p', { class: 'report-insight' }, insight.join(' ')));
-    }
     const statusEl = document.getElementById('report-status');
     if (statusEl) statusEl.textContent = `${sc.label} 리포트 — ${insight.join(' ')}`;
 
@@ -573,16 +579,6 @@
 
     /* --- cert bar --- */
     reportEl.appendChild(h('div', { class: 'cert-bar', id: 'cert-bar' }));
-
-    /* --- toc --- */
-    reportEl.appendChild(h('nav', { class: 'toc', 'aria-label': '리포트 목차' },
-      h('a', { href: '#s1', text: '① 첫 추천' }),
-      h('a', { href: '#s2', text: '② 만장일치 vs 엇갈림' }),
-      h('a', { href: '#s3', text: '③ 답변 원문' }),
-      h('a', { href: '#s4', text: '④ 9주 추이' }),
-      h('a', { href: '#s5', text: '⑤ 함께 나온 조합' }),
-      h('a', { href: '#s6', text: '⑥ 근거 출처' })
-    ));
 
     reportEl.appendChild(renderSectionPicks(c));
     reportEl.appendChild(renderSectionConsensus(c));
@@ -685,35 +681,30 @@
     const totalModels = c.models.length || 6;
     const row = findConsensusRow(c, cert);
     const fp = firstPickCounts(c);
+    const fpTop = fp[0];
     const fpRow = fp.find((r) => r.name === cert.name) || null;
     const fpVariants = fpRow ? fp.filter((r) => r !== fpRow && isVariantOf(r.name, cert.name)) : [];
+    const fpTied = fpTop && fpRow && fpTop === fpRow ? fp.filter((r) => r !== fpRow && r.count === fpRow.count) : [];
+    const vCount = fpVariants.reduce((a, r) => a + r.count, 0);
+    const combined = fpRow ? fpRow.count + vCount : 0;
 
-    /* ① AI 합의도 — 4주 mentioning / trials */
+    /* ① AI 합의도 — 4주 mentioning 기준임을 칩에 명시하고, 숫자는 1순위 합의 N/6곳을 앞세움 */
     let s1 = 'low';
     let word1 = '집계 없음';
     const num1 = [];
     if (row) {
       const m1 = row.mentioning || 0;
-      const tr = row.trials || 0;
-      const mt = row.total || 0;
-      if (m1 >= totalModels) { s1 = 'good'; word1 = '만장일치'; }
-      else if (m1 >= totalModels - 1) { s1 = 'good'; word1 = '강한 합의'; }
-      else if (m1 >= 3) { s1 = 'mid'; word1 = '엇갈림'; }
-      else { s1 = 'low'; word1 = '소수 의견'; }
-      num1.push('최근 4주 ', h('strong', { text: m1 >= totalModels ? `${totalModels}곳 모두` : `${totalModels}곳 중 ${m1}곳` }));
-      if (tr) num1.push(`(${mt}/${tr}회)`);
+      if (m1 >= totalModels) { s1 = 'good'; word1 = '4주 언급 만장일치'; }
+      else if (m1 >= totalModels - 1) { s1 = 'good'; word1 = `4주 언급 ${m1}/${totalModels}곳`; }
+      else if (m1 >= 3) { s1 = 'mid'; word1 = '4주 언급 엇갈림'; }
+      else { s1 = 'low'; word1 = '4주 언급 소수'; }
       if (fpRow) {
-        num1.push(' · 1순위 ', h('strong', { text: `${fpRow.count}곳` }));
-        if (fpVariants.length) {
-          const vc = fpVariants.reduce((a, r) => a + r.count, 0);
-          const vNames = fpVariants.map((r) => `‘${r.name}’`).join('·');
-          num1.push(` (+표기 다른 ${vNames} ${vc}곳 = `, h('strong', { text: `${fpRow.count + vc}곳` }), ')');
-        } else if (fpRow.count === fp[0].count) {
-          const tied = fp.filter((r) => r !== fpRow && r.count === fpRow.count).map((r) => `‘${r.name}’`);
-          if (tied.length) num1.push(` · 공동 1순위 ${tied.join('·')} ${fpRow.count}곳`);
-        }
-      } else if (m1 > 0) {
-        num1.push(' · 1순위 0곳(4주 답변에만 등장)');
+        let t = `1순위 ${fpRow.count}/${totalModels}곳`;
+        if (vCount > 0) t += ` · 합쳐 ${combined}곳`;
+        else if (fpTied.length) t += ` · 공동 ${fpTied.length + 1}개`;
+        num1.push(t);
+      } else {
+        num1.push('1순위 0곳');
       }
     } else {
       num1.push('최근 4주 답변 집계에 없음');
@@ -728,9 +719,9 @@
       if (ev.share >= 50) { s2 = 'good'; word2 = '공공·공식 위주'; }
       else if (ev.share >= 25) { s2 = 'mid'; word2 = '혼합'; }
       else { s2 = 'low'; word2 = '블로그·포털 위주'; }
-      num2.push('인용 ', h('strong', { text: `${ev.total}건 중 공공·공식 ${ev.official}건(${ev.share}%)` }),
-        ` · 포털·블로그·언론 ${ev.groupShare('portal')}% · 커뮤니티·소셜 ${ev.groupShare('community')}% · 기타 ${ev.groupShare('other')}%`);
+      num2.push(`인용 ${ev.total}건 중 ${ev.share}%`);
     } else {
+      s2 = 'low';
       num2.push('이번 주 출처 집계 없음');
     }
 
@@ -740,7 +731,7 @@
     const num3 = [];
     const weeks = c.weekly || [];
     if (!weeks.length) {
-      num3.push('이 질문의 9주 이력 없음');
+      num3.push('9주 이력 없음');
     } else {
       const series = weeklySeriesFor(c, cert);
       const lastIdx = weeks.length - 1;
@@ -754,7 +745,7 @@
       const wc = (derived.week_change || []).find((m) => m.name === cert.name || (cert.id && m.entity_id === cert.id)) || null;
       if (!cur) {
         s3 = 'low'; word3 = '이번 주 밖';
-        num3.push(`이번 주 상위 10 밖 · 9주 중 ${present.length}주 등장` + (first ? ` (9주 전 ${first.share}%)` : ''));
+        num3.push(`9주 중 ${present.length}주 등장` + (first ? ` · 9주 전 ${first.share}%` : ''));
       } else {
         const rankDelta = wc ? wc.delta : 0;
         const delta3 = w3 ? cur.share - w3.share : 0;
@@ -766,28 +757,41 @@
         else if (longDelta >= 20 && rankDelta >= 0) { s3 = 'good'; word3 = '상승'; }
         else { s3 = 'mid'; word3 = '정체·혼조'; }
 
-        if (cur.count >= cur.panel) num3.push('이번 주 ', h('strong', { text: `${cur.panel}곳 모두(${cur.share}%)` }));
-        else num3.push('이번 주 ', h('strong', { text: `${cur.panel}곳 중 ${cur.count}곳(${cur.share}%)` }));
+        num3.push(`${cur.share}%`);
         if (wc) {
-          if (wc.delta === 0) num3.push(` · 화면 자체 순위 ${wc.rank}위 유지`);
-          else num3.push(` · 화면 자체 순위 ${wc.base_rank}→${wc.rank}위 ${wc.delta > 0 ? '▲' : '▼'}${Math.abs(wc.delta)}`);
+          if (wc.delta === 0) num3.push(` · ${wc.rank}위 유지`);
+          else num3.push(` · ${wc.base_rank}→${wc.rank}위 ${wc.delta > 0 ? '▲' : '▼'}${Math.abs(wc.delta)}`);
         }
-        num3.push(` · 9주 중 ${present.length}주 등장`);
-        if (first && first.share !== cur.share) num3.push(` (${first.share}%→${cur.share}%)`);
+        num3.push(` · 9주 중 ${present.length}주`);
       }
     }
+
+    /* “그래서” 한 문장 결론 — 세 신호를 한 줄로 꿰어 줌 */
+    let agreeTxt;
+    if (!fpRow) agreeTxt = '1순위 합의 0곳';
+    else if (vCount > 0) agreeTxt = `1순위 ${fpRow.count}/${totalModels}곳(표기 합쳐 ${combined}곳)`;
+    else if (fpRow.count >= totalModels) agreeTxt = `${totalModels}곳 모두 1순위`;
+    else if (fpTied.length) agreeTxt = `1순위 ${fpRow.count}/${totalModels}곳(공동 ${fpTied.length + 1}개)`;
+    else agreeTxt = `1순위 ${fpRow.count}/${totalModels}곳`;
+    const evTxt = s2 === 'good' ? '근거도 공공·공식 위주' : s2 === 'mid' ? '근거는 혼합' : (ev ? '근거는 블로그·포털 위주' : '근거 집계 없음');
+    const trTxt = word3 === '이력 없음' ? '9주 이력 없음' : word3 === '이번 주 밖' ? '이번 주 밖' : `9주 추이 ${word3}`;
+    const soText = `${agreeTxt} · ${evTxt} · ${trTxt} → 공식 기관에서 확인.`;
 
     return {
       s1, word1, num1,
       s2, word2, num2,
       s3, word3, num3,
+      soText,
+      fpTitle: fpRow ? `1순위 ${fpRow.count}/${totalModels}곳${vCount ? ` (표기 다른 ${fpVariants.map((r) => r.name).join('·')} ${vCount}곳 합치면 ${totalModels}곳)` : ''}` : '',
     };
   }
-  function verdictRow(label, sig, word, nodes) {
+  function verdictRow(label, fullName, sig, word, nodes) {
     return h('li', { class: 'verdict-row' },
-      h('span', { class: 'verdict-label' }, h('span', { class: `sig-dot is-${sig}`, 'aria-hidden': 'true', text: sigChar(sig) }), ` ${label}`),
-      h('span', { class: `verdict-sig is-${sig}`, text: word }),
-      h('span', { class: 'verdict-num' }, ...nodes)
+      h('span', { class: `verdict-sig is-${sig}`, title: `${fullName}: ${word}` },
+        h('span', { class: 'sig-dot', 'aria-hidden': 'true', text: sigChar(sig) }),
+        ` ${label} ${word}`
+      ),
+      h('span', { class: 'verdict-num', title: label === '①' ? '최근 4주 답변에서 몇 곳이 꺼냈는지와 1순위로 꼽은 AI 수' : null }, ...nodes)
     );
   }
   function renderVerdict() {
@@ -805,11 +809,11 @@
         h('span', { class: 'verdict-cert', text: `‘${cert.name}’` })
       ),
       h('ol', { class: 'verdict-list' },
-        verdictRow('① AI 합의도', v.s1, v.word1, v.num1),
-        verdictRow('② 근거 출처', v.s2, v.word2, v.num2),
-        verdictRow('③ 9주 추이', v.s3, v.word3, v.num3)
+        verdictRow('①', 'AI 합의도', v.s1, v.word1, v.num1),
+        verdictRow('② 근거', '근거 출처', v.s2, v.word2, v.num2),
+        verdictRow('③', '9주 추이', v.s3, v.word3, v.num3)
       ),
-      h('p', { class: 'verdict-foot', text: '결제 전 응시 자격·수강료·국비지원은 학원·공식 기관 안내로 확인하세요.' })
+      h('p', { class: 'verdict-so' }, h('b', { text: '그래서' }), ' ', v.soText)
     );
     slot.appendChild(aside);
   }
@@ -826,8 +830,7 @@
       top = top.slice().sort((a, b) => (certMatches(b, state.cert) ? 1 : 0) - (certMatches(a, state.cert) ? 1 : 0));
     }
     if (!top.length) return;
-    root.appendChild(h('span', { class: 'cert-bar-label', title: '이름을 누르면 리포트 전체가 그 자격증을 짚어 줍니다. 옆 ☆은 찜하기(이 브라우저에만 저장)', text: '자격증별로 보기 · ☆ 찜(이 브라우저에만 저장)' }));
-    const chips = h('div', { class: 'cert-chips' });
+    const chips = h('div', { class: 'cert-chips', 'aria-label': '자격증별로 보기 — 이름을 누르면 리포트 전체가 그 자격증을 짚어 줍니다. 옆 ☆은 찜하기(이 브라우저에만 저장)' });
     for (const row of top) {
       const selected = certMatches(row, state.cert);
       chips.appendChild(h('span', { class: `cert-chip-wrap ${selected ? 'is-selected' : ''}`.trim() },
@@ -857,48 +860,48 @@
   }
 
   /* ---------------------------------------------------------- ① first picks */
+  /* 6행 리스트: AI 이름 + 1순위 자격증 1줄. 모델명·비중·2~6위·인용 도메인은 행을 누르면 열림. */
   function renderSectionPicks(c) {
     const sec = h('section', { class: 'block', id: 's1', 'aria-labelledby': 's1-title' });
     sec.appendChild(h('div', { class: 'block-head' },
       h('span', { class: 'block-num', text: '①', 'aria-hidden': 'true' }),
       h('h3', { class: 'block-title', id: 's1-title', text: '6곳이 가장 먼저 꼽은 자격증' })
     ));
-    sec.appendChild(h('p', { class: 'block-dek', text: '같은 질문에 AI 6곳이 각각 무엇을 1순위로 꼽았나 — 실제 답변 순서 그대로.' }));
-    const grid = h('div', { class: 'picks-grid' });
+    const list = h('div', { class: 'picks-list' });
     const picks = (c.sc.derived && c.sc.derived.first_picks) || [];
     const weightTip = 'GenRank 종합 점수에 반영되는 비중입니다(6곳 합 100%).';
     for (const m of c.models) {
       const p = picks.find((x) => x.model_id === m.modelId);
-      const resp = c.responsesByModel.get(m.modelId);
-      const card = h('article', { class: 'pick-card', dataset: { model: m.modelId } });
-      card.appendChild(h('header', { class: 'pick-head' },
+      const ok = !!(p && p.first && p.status === 'ok');
+      const det = h('details', { class: 'pick-row', dataset: { model: m.modelId } });
+      det.appendChild(h('summary', { class: 'pick-summary', title: ok ? `${m.label} 1순위: ${p.first.name} — 누르면 2~6위·인용 도메인 보기` : null },
         h('span', { class: 'ai-dot', style: { '--mc': m.color } }),
         h('span', { class: 'ai-name', text: m.label }),
-        h('span', { class: 'ai-sub', title: m.weight != null ? weightTip : null, text: `${m.name || m.apiName}${m.weight != null ? ` · 비중 ${Math.round(m.weight * 100)}%` : ''}` })
+        ok
+          ? h('strong', { class: 'pick-cert', text: p.first.name })
+          : h('span', { class: 'pick-cert is-empty', text: p && p.status === 'empty' ? '답하지 않음' : '답변 없음' }),
+        h('span', { class: 'chev', 'aria-hidden': 'true', text: '+' })
       ));
-      if (!p || !p.first || p.status !== 'ok') {
-        card.classList.add('is-empty');
-        card.appendChild(h('p', { class: 'pick-empty', text: p && p.status === 'empty' ? '이 질문에 답하지 않음' : '이번 주 답변을 받지 못함' }));
-        card.appendChild(h('p', { class: 'pick-src', text: p && p.status === 'empty' ? '이 질문에는 답하지 않았어요.' : '이번 주 답변을 받지 못했어요.' }));
-        grid.appendChild(card);
-        continue;
+      const body = h('div', { class: 'pick-body' });
+      if (!ok) {
+        body.appendChild(h('p', { class: 'pick-empty', text: p && p.status === 'empty' ? '이 질문에는 답하지 않았어요.' : '이번 주 답변을 받지 못했어요.' }));
+      } else {
+        body.appendChild(h('p', { class: 'pick-meta', title: m.weight != null ? weightTip : null,
+          text: `${m.name || m.apiName}${m.weight != null ? ` · 비중 ${Math.round(m.weight * 100)}%` : ''}` }));
+        const rest = (p.top || []).slice(1, 6);
+        if (rest.length) {
+          body.appendChild(h('ol', { class: 'pick-rest' },
+            rest.map((e) => h('li', {}, h('span', { text: `${e.rank}.` }), e.name))
+          ));
+        }
+        const domains = (p.citation_domains || []).slice(0, 3);
+        if (domains.length) body.appendChild(h('p', { class: 'pick-src', text: `인용: ${domains.join(' · ')}` }));
+        body.appendChild(h('button', { type: 'button', class: 'pick-open', text: '이 AI 답변 원문 보기 ↓', onclick: () => openAnswer(m.modelId) }));
       }
-      card.appendChild(h('p', { class: 'pick-first' },
-        h('span', { class: 'pick-rank', text: '1순위' }),
-        h('strong', { text: p.first.name })
-      ));
-      const rest = (p.top || []).slice(1, 6);
-      if (rest.length) {
-        card.appendChild(h('ol', { class: 'pick-rest' },
-          rest.map((e) => h('li', {}, h('span', { text: `${e.rank}.` }), e.name))
-        ));
-      }
-      const domains = (p.citation_domains || []).slice(0, 3);
-      card.appendChild(h('p', { class: 'pick-src', text: domains.length ? `인용: ${domains.join(' · ')}` : (resp && resp.citations && resp.citations.length ? '' : '인용 출처 없음') }));
-      grid.appendChild(card);
+      det.appendChild(body);
+      list.appendChild(det);
     }
-    sec.appendChild(grid);
-    sec.appendChild(h('p', { class: 'note', text: '순서는 각 AI 답변에 자격증 이름이 처음 나온 순서 · 표기는 AI마다 다를 수 있어요.' }));
+    sec.appendChild(list);
     return sec;
   }
 
@@ -907,9 +910,8 @@
     const sec = h('section', { class: 'block', id: 's2', 'aria-labelledby': 's2-title' });
     sec.appendChild(h('div', { class: 'block-head' },
       h('span', { class: 'block-num', text: '②', 'aria-hidden': 'true' }),
-      h('h3', { class: 'block-title', id: 's2-title', text: '만장일치 vs 엇갈림' })
+      h('h3', { class: 'block-title', id: 's2-title', text: '4주 만장일치 vs 엇갈림' })
     ));
-    sec.appendChild(h('p', { class: 'block-dek', text: `최근 4주(${shortDate((c.sc.cells_4w && c.sc.cells_4w.from_week) || '')}~${shortDate((c.sc.cells_4w && c.sc.cells_4w.to_week) || '')}) 답변에서 몇 곳의 AI가 그 자격증을 꺼냈나 · 진한 칸일수록 여러 번.` }));
 
     const rows = c.consensus.slice(0, 14);
     if (!rows.length) {
@@ -917,61 +919,68 @@
       return sec;
     }
 
-    // Legend goes ABOVE the list so the 6 coloured cells can be read immediately.
-    const legend = h('div', { class: 'cons-legend' },
-      h('span', { class: 'cons-legend-label', text: '칸 순서(왼쪽부터)' }),
-      c.models.map((m) => h('span', { class: 'cons-legend-item' },
+    // Legend goes ABOVE the list (compact short names, one line)
+    const legend = h('div', { class: 'cons-legend', 'aria-label': `칸 순서(왼쪽부터): ${c.models.map((m) => m.label).join(', ')}` },
+      c.models.map((m) => h('span', { class: 'cons-legend-item', title: m.label },
         h('span', { class: 'ai-dot', style: { '--mc': m.color } }),
-        m.label
+        m.short
       ))
     );
     sec.appendChild(legend);
 
-    const HEAD_ROWS = 8;
+    const HEAD_ROWS = 5;
     const list = h('div', { class: 'consensus-list' });
     for (const row of rows.slice(0, HEAD_ROWS)) list.appendChild(consensusRowEl(c, row, rows));
     sec.appendChild(list);
 
+    // 나머지 자격증 + 카테고리 전체 4주 표를 하나의 접힘으로 병합
     const tailRows = rows.slice(HEAD_ROWS);
-    if (tailRows.length) {
+    const mx = c.category && c.category.matrix;
+    const hasMx = !!(mx && mx.rows && mx.rows.length);
+    if (tailRows.length || hasMx) {
+      const mxRows = hasMx ? Math.min(10, mx.rows.length) : 0;
+      const mxModels = hasMx ? (mx.surfaces || []).length : 0;
+      const labelParts = [];
+      if (tailRows.length) labelParts.push(`전체 ${rows.length}개`);
+      if (hasMx) labelParts.push('카테고리 4주 표');
+      const smallParts = [];
+      if (hasMx) smallParts.push(`${mxRows}행×${mxModels}곳`);
+      else if (tailRows.length) smallParts.push(`${HEAD_ROWS + 1}~${rows.length}위`);
       const more = h('details', { class: 'more cons-more' },
-        h('summary', {}, h('span', {}, `나머지 ${tailRows.length}개 자격증 더 보기 `, h('small', { text: `4주 집계 상위 ${rows.length}개 중 ${HEAD_ROWS + 1}~${rows.length}위` })))
+        h('summary', {}, h('span', {}, `${labelParts.join(' · ')} 보기 `, h('small', { text: smallParts.join(' · ') })))
       );
       const body = h('div', { class: 'more-body' });
-      const tailList = h('div', { class: 'consensus-list' });
-      for (const row of tailRows) tailList.appendChild(consensusRowEl(c, row, rows));
-      body.appendChild(tailList);
+      if (tailRows.length) {
+        const tailList = h('div', { class: 'consensus-list' });
+        for (const row of tailRows) tailList.appendChild(consensusRowEl(c, row, rows));
+        body.appendChild(tailList);
+      }
+      if (hasMx) {
+        const surfaces = mx.surfaces || [];
+        const mxWrap = h('div', { class: 'mx-wrap' },
+          h('p', { class: 'mx-caption', text: `‘${c.category.name_ko}’ 질문 전체 합산 · 4주 언급 횟수` })
+        );
+        mxWrap.appendChild(h('div', { class: 'mx-models' },
+          h('span', { text: '' }),
+          surfaces.map((s) => {
+            const info = modelInfo(s.model_id, s.name);
+            return h('span', { text: info.short || info.label, title: info.label });
+          })
+        ));
+        for (const r of mx.rows.slice(0, 10)) {
+          const rowEl = h('div', { class: 'mx-row' }, h('span', { class: 'mx-name', text: r.name, title: r.name }));
+          surfaces.forEach((s, i) => {
+            const cell = (r.cells || [])[i] || { mentions: 0, trials: 0 };
+            const cls = cell.mentions === 0 ? 'is-zero' : cell.mentions >= 8 ? 'is-hi' : cell.mentions >= 4 ? 'is-mid' : '';
+            rowEl.appendChild(h('span', { class: `mx-val ${cls}`.trim(), title: `${modelInfo(s.model_id, s.name).label}: ${cell.mentions}회 / ${cell.trials}회`, text: String(cell.mentions) }));
+          });
+          mxWrap.appendChild(rowEl);
+        }
+        mxWrap.appendChild(h('p', { class: 'note', text: '숫자는 4주 동안 그 AI의 답변에 이름이 나온 횟수입니다. 한 AI가 이 질문에 답한 횟수는 모든 행이 같습니다.' }));
+        body.appendChild(mxWrap);
+      }
       more.appendChild(body);
       sec.appendChild(more);
-    }
-
-    // Category-wide matrix (4-week, all questions in the category)
-    if (c.category && c.category.matrix && c.category.matrix.rows && c.category.matrix.rows.length) {
-      const mx = c.category.matrix;
-      const surfaces = mx.surfaces || [];
-      const details = h('details', { class: 'more' },
-        h('summary', {}, h('span', {}, '카테고리 전체 4주 표 보기 ', h('small', { text: `‘${c.category.name_ko}’ 질문 전체 합산 · ${mx.window ? mx.window.from_week + '~' + mx.window.to_week : ''}` })))
-      );
-      const body = h('div', { class: 'more-body' });
-      body.appendChild(h('div', { class: 'mx-models' },
-        h('span', { text: '' }),
-        surfaces.map((s) => {
-          const info = modelInfo(s.model_id, s.name);
-          return h('span', { text: info.short || info.label, title: info.label });
-        })
-      ));
-      for (const r of mx.rows.slice(0, 10)) {
-        const rowEl = h('div', { class: 'mx-row' }, h('span', { class: 'mx-name', text: r.name, title: r.name }));
-        surfaces.forEach((s, i) => {
-          const cell = (r.cells || [])[i] || { mentions: 0, trials: 0 };
-          const cls = cell.mentions === 0 ? 'is-zero' : cell.mentions >= 8 ? 'is-hi' : cell.mentions >= 4 ? 'is-mid' : '';
-          rowEl.appendChild(h('span', { class: `mx-val ${cls}`.trim(), title: `${modelInfo(s.model_id, s.name).label}: ${cell.mentions}회 / ${cell.trials}회`, text: String(cell.mentions) }));
-        });
-        body.appendChild(rowEl);
-      }
-      body.appendChild(h('p', { class: 'note', text: '숫자는 4주 동안 그 AI의 답변에 이름이 나온 횟수입니다. 한 AI가 이 질문에 답한 횟수는 모든 행이 같습니다.' }));
-      details.appendChild(body);
-      sec.appendChild(details);
     }
     return sec;
   }
@@ -984,8 +993,7 @@
     },
       h('div', { class: 'cons-name' },
         h('button', { type: 'button', class: 'entity-link', text: row.name, title: `${row.name} 자세히 보기`, onclick: () => selectCert({ id: row.id, name: row.name }) }),
-        isVariant ? h('span', { class: 'variant-tag', title: '같은 자격증을 AI마다 다르게 표기한 이름입니다 (예: 컴퓨터활용능력 1급 vs 컴퓨터활용능력 자격증)', text: '표기 다름' }) : null,
-        makeStar(c.sc.id, { id: row.id, name: row.name })
+        isVariant ? h('span', { class: 'variant-tag', title: '같은 자격증을 AI마다 다르게 표기한 이름입니다 (예: 컴퓨터활용능력 1급 vs 컴퓨터활용능력 자격증)', text: '표기 다름' }) : null
       ),
       h('div', { class: 'cons-cells', 'aria-hidden': 'true' },
         c.models.map((m) => {
@@ -999,15 +1007,15 @@
           });
         })
       ),
-      h('span', { class: `cons-badge ${badge.cls}`, text: badge.text })
+      h('span', { class: `cons-badge ${badge.cls}`, title: `4주간 ${c.models.length}곳 중 ${row.mentioning}곳이 답변에 꺼냄`, text: badge.text })
     );
   }
   function badgeFor(mentioning, total) {
-    if (mentioning >= total) return { cls: 'is-all', text: `${total}곳 모두` };
-    if (mentioning >= Math.ceil(total * 2 / 3)) return { cls: 'is-most', text: `${mentioning}곳` };
-    if (mentioning >= 2) return { cls: 'is-some', text: `${mentioning}곳` };
-    if (mentioning === 1) return { cls: 'is-one', text: '1곳만' };
-    return { cls: '', text: '0곳' };
+    if (mentioning >= total) return { cls: 'is-all', text: `${total}/${total}` };
+    if (mentioning >= Math.ceil(total * 2 / 3)) return { cls: 'is-most', text: `${mentioning}/${total}` };
+    if (mentioning >= 2) return { cls: 'is-some', text: `${mentioning}/${total}` };
+    if (mentioning === 1) return { cls: 'is-one', text: `1/${total}` };
+    return { cls: '', text: `0/${total}` };
   }
 
   /* ------------------------------------------------------- ③ answer texts */
@@ -1017,24 +1025,13 @@
       h('span', { class: 'block-num', text: '③', 'aria-hidden': 'true' }),
       h('h3', { class: 'block-title', id: 's3-title', text: 'AI별 실제 답변 원문' })
     ));
-    sec.appendChild(h('p', { class: 'block-dek', text: 'GenRank가 측정한 그 주 실제 답변 — 1순위 칩을 누르면 그 AI 원문·인용이 열립니다.' }));
-    const preview = h('div', { class: 'ans-preview' });
+    let citeCount = 0;
     for (const m of c.models) {
-      const resp = c.responsesByModel.get(m.modelId);
-      const ents = resp && resp.status === 'ok' ? (resp.entities || []).slice().sort((a, b) => (a.rank || 99) - (b.rank || 99)) : [];
-      preview.appendChild(h('button', {
-        type: 'button', class: 'ans-chip', dataset: { openAnswer: m.modelId },
-        title: ents[0] ? `${m.label} 답변 원문 펼치기` : `${m.label} 답변 보기`,
-        onclick: () => openAnswer(m.modelId),
-      },
-        h('span', { class: 'ai-dot', style: { '--mc': m.color } }),
-        h('span', { class: 'ans-chip-ai', text: m.label }),
-        h('span', { class: 'ans-chip-pick', text: ents[0] ? ents[0].name : '답변 없음' })
-      ));
+      const r = c.responsesByModel.get(m.modelId);
+      if (r && Array.isArray(r.citations)) citeCount += r.citations.length;
     }
-    sec.appendChild(preview);
     const fold = h('details', { class: 'more answers-fold', id: 'answers-fold' },
-      h('summary', {}, h('span', {}, 'AI별 답변 원문·인용 사이트 펼치기 ', h('small', { text: `${c.models.length}곳 · 순서·원문·측정 시각(KST)` })))
+      h('summary', {}, h('span', {}, `AI ${c.models.length}곳 답변 원문·인용 ${citeCount}건 보기 `, h('small', { text: '1곳씩 열림' })))
     );
     const foldBody = h('div', { class: 'more-body' });
     const wrap = h('div', { class: 'answers' });
@@ -1042,18 +1039,22 @@
     for (const m of c.models) {
       const resp = c.responsesByModel.get(m.modelId);
       if (!resp) {
-        wrap.appendChild(h('div', { class: 'pick-card is-empty' }, h('p', { class: 'pick-empty', text: `${m.label}: 이번 주 답변 없음` })));
+        wrap.appendChild(h('div', { class: 'answer-card is-empty' }, h('p', { class: 'pick-empty', text: `${m.label}: 이번 주 답변 없음` })));
         continue;
       }
       const ok = resp.status === 'ok';
       const ents = (resp.entities || []).slice().sort((a, b) => (a.rank || 99) - (b.rank || 99));
       const first = ents[0];
       const det = h('details', { class: 'answer-card', dataset: { model: m.modelId } });
+      det.addEventListener('toggle', () => {
+        if (!det.open) return;
+        document.querySelectorAll('#report details.answer-card').forEach((other) => { if (other !== det) other.open = false; });
+      });
       det.appendChild(h('summary', { class: 'answer-summary' },
         h('span', { class: 'ai-dot', style: { '--mc': m.color } }),
-        h('span', { class: 'answer-ai' }, `${m.label}`, h('small', { title: m.weight != null ? weightTip : null, text: `${m.name || m.apiName}${m.weight != null ? ` · ${Math.round(m.weight * 100)}%` : ''}` })),
+        h('span', { class: 'answer-ai', text: m.label }),
         h('span', { class: 'answer-top' }, first ? [h('b', { text: '1순위' }), first.name] : '답변 없음'),
-        h('span', { class: 'chev', text: '+' })
+        h('span', { class: 'chev', 'aria-hidden': 'true', text: '+' })
       ));
       if (!ok) {
         det.appendChild(h('p', { class: 'answer-empty', text: resp.status === 'empty' ? '이 질문에는 답하지 않았어요.' : '이번 주 답변을 받지 못했어요.' }));
@@ -1061,6 +1062,7 @@
         continue;
       }
       const body = h('div', { class: 'answer-body' });
+      body.appendChild(h('p', { class: 'answer-model', title: m.weight != null ? weightTip : null, text: `${m.name || m.apiName}${m.weight != null ? ` · 비중 ${Math.round(m.weight * 100)}%` : ''}` }));
       body.appendChild(h('div', { class: 'answer-block' },
         h('h4', { text: `답변에 나온 순서 (${ents.length}개)` }),
         h('ol', { class: 'entity-order' }, ents.map((e) => h('li', { class: certMatches({ id: e.id, name: e.name }, state.cert) ? 'is-picked' : '', dataset: { entityName: e.name } }, h('b', { text: String(e.rank) }), e.name)))
@@ -1072,7 +1074,7 @@
           h('ul', { class: 'cite-list' }, cites.map((ct) => h('li', {},
             h('span', { class: 'type-chip', text: TYPE_LABELS[ct.type] || ct.type || '유형 없음' }),
             h('a', { href: cleanUrl(ct.url), target: '_blank', rel: 'noopener noreferrer', text: ct.domain || ct.url }),
-            ct.title ? h('span', { style: { color: 'var(--muted)', fontSize: '13px' }, text: `— ${ct.title}` }) : null
+            ct.title ? h('span', { class: 'cite-title', text: `— ${ct.title}` }) : null
           )))
         ));
       } else {
@@ -1087,14 +1089,16 @@
     foldBody.appendChild(wrap);
     fold.appendChild(foldBody);
     sec.appendChild(fold);
-    sec.appendChild(h('p', { class: 'note', text: '원문은 GenRank API 저장 텍스트 그대로(링크 추적 파라미터만 제거) · 질문별 응답 수는 흐름 참고용.' }));
     return sec;
   }
   function openAnswer(modelId) {
     const fold = document.getElementById('answers-fold');
     if (fold) fold.open = true;
     let card = null;
-    document.querySelectorAll('#report details.answer-card').forEach((d) => { if (d.dataset.model === modelId) card = d; });
+    document.querySelectorAll('#report details.answer-card').forEach((d) => {
+      if (d.dataset.model === modelId) card = d;
+      else d.open = false;
+    });
     if (!card) return;
     card.open = true;
     requestAnimationFrame(() => card.scrollIntoView({ behavior: 'smooth', block: 'start' }));
@@ -1107,17 +1111,14 @@
       h('span', { class: 'block-num', text: '④', 'aria-hidden': 'true' }),
       h('h3', { class: 'block-title', id: 's4-title', text: '9주 순위 추이' })
     ));
-    sec.appendChild(h('p', { class: 'block-dek', text: '최근 9주 동안 이 질문의 답변에서 자격증이 몇 번째로 나왔나 — AI별 전환 가능.' }));
 
     const controls = h('div', { class: 'trend-controls', id: 'trend-controls' });
-    const rowAll = h('div', { class: 'seg-row', role: 'tablist', 'aria-label': 'AI별 추이 선택' },
-      h('span', { class: 'seg-label', text: '종합' }),
-      h('button', { type: 'button', class: 'seg-btn', role: 'tab', dataset: { mode: 'all' }, 'aria-selected': 'true', text: `${c.models.length}곳 중 몇 %가 꼽았나`, onclick: () => setTrendMode('all') }),
-      h('span', { class: 'seg-label', text: 'AI별' }),
+    const rowAll = h('div', { class: 'seg-row', role: 'tablist', 'aria-label': '추이 보기 선택' },
+      h('button', { type: 'button', class: 'seg-btn', role: 'tab', dataset: { mode: 'all' }, 'aria-selected': 'true', title: '종합 — 6곳 중 몇 %가 꼽았나', text: `${c.models.length}곳 중 %`, onclick: () => setTrendMode('all') }),
       c.models.map((m) => h('button', {
-        type: 'button', class: 'seg-btn', role: 'tab', dataset: { mode: m.modelId }, 'aria-selected': 'false',
+        type: 'button', class: 'seg-btn', role: 'tab', dataset: { mode: m.modelId }, 'aria-selected': 'false', title: `${m.label}의 9주 순위`,
         onclick: () => setTrendMode(m.modelId),
-      }, h('span', { class: 'ai-dot', style: { '--mc': m.color } }), m.label))
+      }, h('span', { class: 'ai-dot', style: { '--mc': m.color } }), m.short))
     );
     controls.appendChild(rowAll);
     sec.appendChild(controls);
@@ -1126,31 +1127,26 @@
       h('div', { id: 'trend-visual' })
     ));
 
-    // movers
+    // movers — two compact text lines (▲ / ▼), no chips
     const changes = ((c.sc.history && c.sc.history.derived && c.sc.history.derived.week_change) || []);
-    const up = changes.filter((m) => m.delta > 0 && m.mentioned_by > 0).sort((a, b) => b.delta - a.delta || a.rank - b.rank).slice(0, 6);
-    const down = changes.filter((m) => m.delta < 0 && m.mentioned_by > 0).sort((a, b) => a.delta - b.delta || a.rank - b.rank).slice(0, 6);
-    const movers = h('div', { class: 'movers-grid' });
-    movers.appendChild(moverCard('이번 주 올랐어요', up, 'is-up', c));
-    movers.appendChild(moverCard('이번 주 내렸어요', down, 'is-down', c));
-    sec.appendChild(movers);
-
-    // 9-week change sentence
-    const pc = ((c.sc.history && c.sc.history.derived && c.sc.history.derived.period_change) || []).filter((m) => m.delta !== 0 && m.mentioned_by > 0);
-    if (pc.length && c.hist.weeks && c.hist.weeks.length > 1) {
-      const pUp = pc.filter((m) => m.delta > 0).sort((a, b) => b.delta - a.delta)[0];
-      const pDown = pc.filter((m) => m.delta < 0).sort((a, b) => a.delta - b.delta)[0];
-      const parts = [];
-      if (pUp) parts.push(`9주 전(${shortDate(c.hist.weeks[0])}) 대비 최다 상승 ‘${pUp.name}’(${pUp.base_rank}→${pUp.rank}위)`);
-      if (pDown) parts.push(`최다 하락 ‘${pDown.name}’(${pDown.base_rank}→${pDown.rank}위)`);
-      sec.appendChild(h('p', { class: 'note', text: parts.join(' · ') + ' · 순위는 상위 10개 안에서 꼽은 AI 수 → 평균 순위 순.' }));
-    }
+    const up = changes.filter((m) => m.delta > 0 && m.mentioned_by > 0).sort((a, b) => b.delta - a.delta || a.rank - b.rank).slice(0, 3);
+    const down = changes.filter((m) => m.delta < 0 && m.mentioned_by > 0).sort((a, b) => a.delta - b.delta || a.rank - b.rank).slice(0, 3);
+    const moverLine = (cls, label, items) => h('p', { class: `mover-line ${cls}` },
+      h('b', { text: label }), ' ',
+      items.length
+        ? items.map((m, i) => [i ? ' · ' : '', `${m.name} ${m.delta > 0 ? '+' : '−'}${Math.abs(m.delta)}`])
+        : '지난주와 순위가 바뀐 자격증이 없습니다.'
+    );
+    sec.appendChild(h('div', { class: 'movers' },
+      moverLine('is-up', '▲ 올랐어요', up),
+      moverLine('is-down', '▼ 내렸어요', down)
+    ));
 
     // Category-wide ranking (previous_rank from GenRank)
     if (c.category && c.category.rankings && c.category.rankings.rankings && c.category.rankings.rankings.length) {
       const rk = c.category.rankings;
       const details = h('details', { class: 'more' },
-        h('summary', {}, h('span', {}, `카테고리 전체 순위 상위 15 보기 `, h('small', { text: `‘${c.category.name_ko}’ 전체 ${rk.total}개 · 측정 주 ${rk.week_start || ''}` })))
+        h('summary', {}, h('span', {}, '카테고리 전체 순위 상위 15 보기 ', h('small', { text: `전체 ${rk.total}개` })))
       );
       const body = h('div', { class: 'more-body' });
       const list = h('div', { class: 'rank-list' });
@@ -1178,23 +1174,6 @@
     }
     return sec;
   }
-  function moverCard(title, items, cls, c) {
-    const card = h('div', { class: `mover-card ${cls}` }, h('h4', { text: `${cls === 'is-up' ? '▲' : '▼'} ${title}` }));
-    if (!items.length) {
-      card.appendChild(h('p', { class: 'mover-empty', text: '지난주와 순위가 바뀐 자격증이 없습니다.' }));
-      return card;
-    }
-    const list = h('div', { class: 'mover-list' });
-    for (const m of items) {
-      list.appendChild(h('span', { class: 'mover-item' },
-        h('button', { type: 'button', class: 'entity-link', text: m.name, onclick: () => selectCert({ id: m.entity_id, name: m.name }) }),
-        h('span', { class: 'mover-delta', text: `${m.delta > 0 ? '▲' : '▼'}${Math.abs(m.delta)}` }),
-        h('span', { class: 'mover-ranks', text: `${m.base_rank}→${m.rank}위` })
-      ));
-    }
-    card.appendChild(list);
-    return card;
-  }
   function setTrendMode(mode) {
     state.trendMode = mode;
     document.querySelectorAll('#trend-controls .seg-btn').forEach((b) => b.setAttribute('aria-selected', b.dataset.mode === mode ? 'true' : 'false'));
@@ -1212,8 +1191,8 @@
     }
     const rootWidth = Math.floor(root.clientWidth || 320);
     const narrow = (window.innerWidth || 1200) <= 640 || rootWidth < 480;
-    const width = narrow ? 360 : Math.max(420, Math.min(1000, rootWidth - 8));
-    const height = narrow ? 280 : 300;
+    const width = narrow ? Math.max(300, Math.min(420, rootWidth)) : Math.max(420, Math.min(1000, rootWidth - 8));
+    const height = narrow ? 250 : 300;
 
     let series = [];
     let chartTitle = '';
@@ -1241,7 +1220,7 @@
         }),
       }));
       chartTitle = '9주 동안 몇 %의 AI가 답변에 넣었나';
-      subtitle = '측정 대상 AI가 12/6부터 6곳(이전 8곳)으로 바뀌어 비율(%)로 비교';
+      subtitle = '';
     } else {
       const modelId = state.trendMode;
       const meta = modelMeta(modelId);
@@ -1273,10 +1252,10 @@
         };
       });
       chartTitle = `${meta.label}의 9주 순위`;
-      subtitle = '그 주 답변에 나온 순서(1위가 맨 위) · 꺾인 곳은 그 주에 꼽지 않은 주';
+      subtitle = '';
     }
 
-    root.appendChild(h('p', { class: 'chart-title' }, chartTitle, h('small', { text: subtitle })));
+    root.appendChild(h('p', { class: 'chart-title', title: isAgg ? '측정 대상 AI가 12/6부터 6곳(이전 8곳)으로 바뀌어 비율(%)로 비교' : '그 주 답변에 나온 순서(1위가 맨 위) · 꺾인 곳은 그 주에 꼽지 않은 주', text: chartTitle }));
     if (!series.length) {
       root.appendChild(h('p', { class: 'chart-empty', text: isAgg ? '표시할 추이 데이터가 없어요.' : '이 AI는 최근 9주 사이에 이 질문의 답변에서 이 자격증을 꼽지 않았습니다.' }));
       return;
@@ -1296,7 +1275,8 @@
       selectedName,
     });
     const legend = h('div', { class: 'chart-legend' });
-    for (const s of series) {
+    const legendSeries = selectedName ? series.slice().sort((a, b) => (b.name === selectedName ? 1 : 0) - (a.name === selectedName ? 1 : 0)) : series;
+    for (const s of legendSeries) {
       legend.appendChild(h('button', {
         type: 'button', class: `legend-item ${s.name === selectedName ? 'is-picked' : ''}`.trim(),
         dataset: { entityName: s.name, entityId: s.id || '' },
@@ -1330,9 +1310,9 @@
       return pad.t + t * plotH;
     };
     const yOf = (v) => (invert ? yRank(v) : y(v));
-    const axisFont = narrow ? 12.5 : 11.5;
-    const xFont = narrow ? 12 : 11.5;
-    const labelFont = narrow ? 12 : 11.5;
+    const axisFont = narrow ? 14 : 11.5;
+    const xFont = narrow ? 14 : 11.5;
+    const labelFont = narrow ? 14 : 11.5;
 
     const svg = svgEl('svg', {
       viewBox: `0 0 ${W} ${H}`, width: '100%', height: H, role: 'img',
@@ -1387,14 +1367,21 @@
     // labels: last point of every series + every point of the selected series.
     // Placed with a small collision guard so labels never overlap each other.
     const placed = [];
-    const canPlace = (lx, ly, gapX) => !placed.some((p) => Math.abs(p.x - lx) < gapX && Math.abs(p.y - ly) < 12);
+    const approxW = (t) => [...String(t)].reduce((w, ch) => w + (ch.charCodeAt(0) > 0x2e80 ? 14 : 8.5), 2);
+    const canPlace = (x1, x2, cy) => !placed.some((p) => Math.abs(p.y - cy) < 17 && !(x2 <= p.x1 || x1 >= p.x2));
     const drawLabel = (px, py, text, color, anchor) => {
-      const mode = anchor === 'end' ? 'end' : anchor === 'start' ? 'start' : 'middle';
-      const tx = mode === 'end' ? px + 3 : mode === 'start' ? px + 7 : px;
-      const candidates = [py - 9, py + 18, py - 22, py + 31, py - 35];
-      let ty = candidates.find((cy) => cy > 4 && cy < H - pad.b + 2 && canPlace(tx, cy, mode === 'middle' ? 34 : 64));
-      if (ty == null) ty = py - 9;
-      placed.push({ x: tx, y: ty });
+      const mode = anchor === 'end' || anchor === 'left' ? 'end' : anchor === 'start' ? 'start' : 'middle';
+      const tx = anchor === 'end' ? px + 3 : anchor === 'left' ? px - 5 : anchor === 'start' ? px + 7 : px;
+      const w = approxW(text);
+      const x1 = mode === 'end' ? tx - w : mode === 'start' ? tx : tx - w / 2;
+      const x2 = mode === 'end' ? tx : mode === 'start' ? tx + w : tx + w / 2;
+      const candidates = [];
+      for (let k = 1; k <= 8; k += 1) candidates.push(py - 10 - (k - 1) * 19);
+      for (let k = 1; k <= 8; k += 1) candidates.push(py + 10 + (k - 1) * 19);
+      candidates.sort((a, b) => Math.abs(a - py) - Math.abs(b - py));
+      let ty = candidates.find((cy) => cy > 10 && cy < H - pad.b - 2 && x1 > 2 && x2 < W - 2 && canPlace(x1, x2, cy));
+      if (ty == null) ty = py - 10;
+      placed.push({ x1, x2, y: ty });
       svg.appendChild(svgEl('text', {
         x: tx.toFixed(1), y: ty.toFixed(1), 'text-anchor': mode,
         'font-size': labelFont, 'font-weight': 700, fill: color,
@@ -1408,7 +1395,7 @@
       const lastIdx = lastPointIndex(s);
       s.values.forEach((v, i) => {
         if (v == null) return;
-        const anchor = i === lastIdx && i === n - 1 ? 'end' : i === 0 && n > 1 ? 'start' : 'middle';
+        const anchor = i === lastIdx && i === n - 1 ? 'end' : i === 0 && n > 1 ? 'start' : i === n - 2 ? 'left' : 'middle';
         drawLabel(x(i), yOf(v), (s.raw && s.raw[i]) || String(v), s.color, anchor);
       });
     });
@@ -1417,7 +1404,7 @@
       const lastIdx = lastPointIndex(s);
       if (lastIdx < 0) return;
       const v = s.values[lastIdx];
-      const anchor = lastIdx === n - 1 ? 'end' : lastIdx === 0 && n > 1 ? 'start' : 'middle';
+      const anchor = lastIdx === n - 1 ? 'end' : lastIdx === 0 && n > 1 ? 'start' : lastIdx === n - 2 ? 'left' : 'middle';
       drawLabel(x(lastIdx), yOf(v), (s.raw && s.raw[lastIdx]) || String(v), s.color, anchor);
     });
 
@@ -1431,7 +1418,6 @@
       h('span', { class: 'block-num', text: '⑤', 'aria-hidden': 'true' }),
       h('h3', { class: 'block-title', id: 's5-title', text: '함께 나온 조합' })
     ));
-    sec.appendChild(h('p', { class: 'block-dek', text: '같은 답변에 자주 같이 나온 조합 — ‘같이 따면 좋다’는 추천이 아닙니다.' }));
     sec.appendChild(h('div', { id: 'pairs-root' }));
     return sec;
   }
@@ -1470,7 +1456,7 @@
     root.appendChild(preview);
 
     const fold = h('details', { class: 'more pairs-fold', open: wasOpen || null },
-      h('summary', {}, h('span', {}, '함께 나온 조합 전체 보기 ', h('small', { text: `상위 · 같은 답변 ${maxAns}개 중 · 최근 4주(${win.from_week || '—'}~${win.to_week || '—'})` })))
+      h('summary', {}, h('span', {}, '함께 나온 조합 전체 보기 ', h('small', { text: `조합 ${whole.length}개 · 4주` })))
     );
     const foldBody = h('div', { class: 'more-body' });
 
@@ -1512,13 +1498,12 @@
       h('span', { class: 'block-num', text: '⑥', 'aria-hidden': 'true' }),
       h('h3', { class: 'block-title', id: 's6-title', text: '근거는 어디서 왔나' })
     ));
-    sec.appendChild(h('p', { class: 'block-dek', text: 'AI가 인용한 출처를 유형별로 — 공공·공식 vs 블로그·커뮤니티.' }));
     const cit = c.category && c.category.citations;
     if (!cit || !cit.types || !cit.types.length) {
       sec.appendChild(h('p', { class: 'chart-empty', text: '이번 주 출처 집계가 아직 없어요.' }));
       return sec;
     }
-    // legend
+    // legend — one compact line
     const legend = h('div', { class: 'cit-legend' }, GROUPS.map((g) => h('span', {}, h('span', { class: 'cit-swatch', style: { background: g.color } }), g.label)));
     sec.appendChild(legend);
 
@@ -1541,33 +1526,29 @@
           if (map && map.get(m.modelId)) total += map.get(m.modelId).responses || 0;
         }
         return { ...g, rawTotal: total };
-      });
+      }).filter((g) => g.rawTotal > 0);
       const grandTotal = groupRows.reduce((a, g) => a + g.rawTotal, 0);
+      const shares = groupRows.map((g) => ({ label: g.label, short: g.short, color: g.color, pct: Math.round((g.rawTotal / grandTotal) * 100), raw: g.rawTotal })).sort((a, b) => b.raw - a.raw);
+      const full = shares.map((g) => `${g.label} ${g.pct}%`).join(' · ');
       const row = h('div', { class: 'cit-row' },
-        h('div', { class: 'cit-ai' }, h('span', { class: 'ai-dot', style: { '--mc': m.color } }), h('span', { text: m.label }))
+        h('div', { class: 'cit-ai', title: m.label }, h('span', { class: 'ai-dot', style: { '--mc': m.color } }), h('span', { text: m.short || m.label }))
       );
-      const bar = h('div', { class: 'cit-bar' });
-      for (const g of groupRows) {
-        if (!grandTotal || g.rawTotal <= 0) continue;
-        const share = g.rawTotal / grandTotal;
-        bar.appendChild(h('span', {
-          style: { width: `${(share * 100).toFixed(1)}%`, background: g.color },
-          title: `${g.label}: 유형 응답 ${g.rawTotal}건 (이 AI 답변 ${denom}건)`,
-        }));
+      const bar = h('div', { class: 'cit-bar', title: denom ? `답변 ${denom}건 중 ${ans.cited_answers ?? '—'}건 인용 — ${full}` : '이번 주 이 AI의 답변 없음' });
+      for (const g of shares) {
+        bar.appendChild(h('span', { style: { width: `${((g.raw / grandTotal) * 100).toFixed(1)}%`, background: g.color } }));
       }
       row.appendChild(bar);
-      const txt = grandTotal
-        ? groupRows.filter((g) => g.rawTotal > 0).map((g) => `${g.label} ${Math.round((g.rawTotal / grandTotal) * 100)}%`).join(' · ')
-        : '인용한 출처 없음';
-      row.appendChild(h('p', { class: 'cit-pct', text: denom ? `답변 ${denom}건 중 ${ans.cited_answers ?? '—'}건 인용 — ${txt}` : '이번 주 이 AI의 답변 없음' }));
+      const top2 = shares.slice(0, 2).map((g) => `${g.short} ${g.pct}%`).join(' · ');
+      row.appendChild(h('span', { class: 'cit-pct',
+        title: denom ? `답변 ${denom}건 중 ${ans.cited_answers ?? '—'}건 인용 — ${full}` : null,
+        text: grandTotal ? top2 : (denom ? '인용한 출처 없음' : '답변 없음') }));
       wrap.appendChild(row);
     }
     sec.appendChild(wrap);
-    sec.appendChild(h('p', { class: 'note', text: '막대는 그 AI 답변의 출처 유형 구성 비율 · 한 답변은 유형당 1회 · ‘포털’에 네이버 블로그·티스토리·브런치 포함.' }));
 
     // top domains + full type-mapping note (collapsed by default)
     const details = h('details', { class: 'more' },
-      h('summary', {}, h('span', {}, '많이 인용된 사이트 상위 8곳 · 유형 분류 보기 ', h('small', { text: `이번 주 ${cit.week_start || ''}` })))
+      h('summary', {}, h('span', {}, '많이 인용된 사이트 상위 8곳 보기 ', h('small', { text: `${cit.week_start || ''}` })))
     );
     const body = h('div', { class: 'more-body' });
     if (cit.domains && cit.domains.length) {
@@ -1584,7 +1565,7 @@
       }
       body.appendChild(list);
     }
-    body.appendChild(h('p', { class: 'note', text: '공공·공식 = 공공기관(public)+참고자료(reference) · 포털·블로그·언론 = 포털(portal)+언론(media) · 커뮤니티·소셜 = 커뮤니티(community)+소셜(social) · 기타 = 디렉터리+쇼핑+기타. 한 답변은 여러 유형을 동시에 인용할 수 있어 구성 비율과 “답변 N건 중 M건 인용”을 함께 봐 주세요.' }));
+    body.appendChild(h('p', { class: 'note', text: '공공·공식 = 공공기관(public)+참고자료(reference) · 포털·블로그·언론 = 포털(portal)+언론(media) · 커뮤니티·소셜 = 커뮤니티(community)+소셜(social) · 기타 = 디렉터리+쇼핑+기타. 막대는 그 AI 답변의 출처 유형 구성 비율 · 한 답변은 유형당 1회 · ‘포털’에 네이버 블로그·티스토리·브런치 포함.' }));
     details.appendChild(body);
     sec.appendChild(details);
     return sec;
