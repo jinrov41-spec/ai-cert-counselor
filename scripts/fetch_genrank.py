@@ -7,7 +7,9 @@ Calls a small, fixed set of public GenRank.com API v2 endpoints (language=ko)
 with the GENRANK_API_KEY repository secret and writes one editorial snapshot:
 
     data/week-{week_start}.json   (the edition)
-    data/week-latest.json         (same snapshot; the static site reads only this)
+    data/week-latest.json         (same snapshot; fetched in the background)
+    data/week-{week_start}.js     (same snapshot as `window.__GENRANK_SNAPSHOT__ = ...`)
+    data/week-latest.js           (same snapshot; loaded synchronously so the site paints at 0 ms)
 
 Rules kept by this script
 -------------------------
@@ -488,6 +490,29 @@ def write_json_atomic(path: str, payload) -> None:
         raise
 
 
+def write_snapshot_js_atomic(path: str, payload) -> None:
+    """Write the same snapshot as a plain JS file: window.__GENRANK_SNAPSHOT__ = {...};"""
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".tmp-", suffix=".js", dir=directory)
+    try:
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        # U+2028/U+2029 are line terminators in JS source; escape them so old engines parse fine.
+        body = body.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("window.__GENRANK_SNAPSHOT__=")
+            fh.write(body)
+            fh.write(";\n")
+        os.chmod(tmp_path, 0o644)
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
 # --------------------------------------------------------------------------
 # Snapshot
 # --------------------------------------------------------------------------
@@ -698,8 +723,12 @@ def main(argv=None) -> int:
     out_dir = args.out_dir
     week_file = os.path.join(out_dir, f"week-{snapshot['week_start']}.json")
     latest_file = os.path.join(out_dir, "week-latest.json")
+    week_js_file = os.path.join(out_dir, f"week-{snapshot['week_start']}.js")
+    latest_js_file = os.path.join(out_dir, "week-latest.js")
     write_json_atomic(week_file, snapshot)
     write_json_atomic(latest_file, snapshot)
+    write_snapshot_js_atomic(week_js_file, snapshot)
+    write_snapshot_js_atomic(latest_js_file, snapshot)
 
     print(
         f"snapshot ok: week {snapshot['week_label']} ({snapshot['week_start']}), "
@@ -709,7 +738,7 @@ def main(argv=None) -> int:
     for sc in snapshot["scenarios"]:
         q = sc["question"]
         print(f"  - {sc['id']}: {q.get('slug')} ({sc.get('matched_by')}) · {q.get('text')}")
-    print(f"wrote {week_file} and {latest_file}")
+    print(f"wrote {week_file} and {latest_file} (plus week-latest.js)")
     return 0
 
 

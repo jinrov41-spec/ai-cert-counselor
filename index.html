@@ -65,13 +65,7 @@
 
     <div class="sr-only" role="status" aria-live="polite" id="report-status"></div>
 
-    <article id="report" class="wrap report" aria-busy="true">
-      <div class="state state-loading" id="loading-state">
-        <span class="spinner" aria-hidden="true"></span>
-        <p class="state-title">이번 주 GenRank 집계를 불러오는 중…</p>
-        <p class="state-desc">AI 6곳의 답변과 순위표를 준비하고 있어요.</p>
-      </div>
-    </article>
+    <article id="report" class="wrap report" aria-busy="true"></article>
 
     <details class="more howto wrap" aria-labelledby="howto-title">
       <summary><span><h2 id="howto-title" class="howto-title">이 리포트 읽는 법</h2> <small>7줄 요약</small></span></summary>
@@ -102,6 +96,8 @@
     <div class="wrap noscript-note">이 리포트는 브라우저에서 JavaScript로 GenRank 주간 데이터를 그립니다. JavaScript를 켜 주세요.</div>
   </noscript>
 
+  <!-- Embedded snapshot: lets app.js paint the report at 0 ms without waiting for fetch(). -->
+  <script src="data/week-latest.js"></script>
   <script src="app.js" defer></script>
 </body>
 </html>

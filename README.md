@@ -47,7 +47,7 @@
 
 **고정 표기**(실제로 스크롤해도 상단에 붙는 띠 + 리포트 머리): `측정 주 {week_label} ({week_start}) · 출처: GenRank.com` / `추천/취업 보장 아님 · 매주 변동되는 AI 응답 통계`. `.issue-bar`는 `<header>` 밖 `body` 직계의 `position: sticky`라 문서 끝까지 상단에 붙고, 모바일(≤640px)에서는 측정 주·출처 한 줄(약 32px)만 남깁니다. 높이는 JS가 `--bar-h`에 반영해 앵커 이동(`scroll-margin-top`)과 상황 전환 스크롤 오프셋에 씁니다. 푸터는 주차 중복을 덜어내 1문장 면책 + 방법론·개인정보 1줄 + 링크 1줄로 압축했습니다.
 
-**오류·빈 상태**: 로딩(스피너+문구), 네트워크/HTTP 오류(안내+“다시 불러오기”, 15초 타임아웃), 빈 스냅샷, 이번 주 응답이 없는 AI(“이 질문에 답하지 않음”), 9주 이력 없음, 인용 없음 상태를 각각 문구로 처리합니다.
+**오류·빈 상태**: 임베드 스냅샷(`data/week-latest.js`)이 없을 때만 로딩(스피너+문구)을 보여 주고, 네트워크/HTTP 오류(안내+“다시 불러오기”, 15초 타임아웃), 빈 스냅샷, 이번 주 응답이 없는 AI(“이 질문에 답하지 않음”), 9주 이력 없음, 인용 없음 상태를 각각 문구로 처리합니다. 평소에는 `data/week-latest.js`를 `<script>`로 동기 로드해 `fetch()`를 기다리지 않고 **0 ms에 첫 리포트**(3신호·①·차트)를 그린 뒤, 백그라운드 `fetch(data/week-latest.json)`으로 최신 스냅샷만 확인합니다(같으면 아무 일도 하지 않음).
 
 ### 스크린샷
 
@@ -91,6 +91,7 @@
 **스냅샷 저장 구조** (`scripts/fetch_genrank.py` → `data/`):
 
 - `data/week-{week_start}.json` 과 `data/week-latest.json`(같은 내용) — `week_start`, `week_label`, `methodology`, `runs`, `models`, `categories{rankings, matrix, graph, citations}`, `scenarios[{question, responses, cells_4w, history, derived}]`, `api_usage`
+- `data/week-{week_start}.js` 와 `data/week-latest.js` — 같은 스냅샷을 `window.__GENRANK_SNAPSHOT__ = {...};`로 심은 파일입니다. `index.html`이 `app.js` 직전에 `<script src="data/week-latest.js"></script>`로 동기 로드해 첫 화면이 네트워크 `fetch()`를 기다리지 않고 즉시(0 ms) 그려지고, `app.js`는 그 뒤 백그라운드 `fetch('data/week-latest.json')`으로 최신 주간 스냅샷인지만 확인합니다(내용이 같으면 다시 그리지 않음). `fetch_genrank.py`가 JSON과 JS 4개 파일을 함께 씁니다.
 - AI 답변 원문(`response_text`)·엔티티 순서·인용은 **가공하지 않고 그대로** 저장합니다. 화면에서 원문은 마크다운(제목·목록·표·링크)만 HTML로 정리해 읽기 쉽게 보여 주고, 링크에서는 `utm_*`·`#page` 추적 파라미터만 제거합니다. 4주 셀과 9주 이력은 파일 크기를 줄이려고 인덱스 배열(`[entityIdx, modelIdx, mentions, trials, mean_rank]`, `[weekIdx, entityIdx, modelIdx, mentioned, rank]`)로만 압축했고 값은 원본 그대로입니다.
 - `week_change` / `period_change`(화면 자체 참고 순위: 그 주 답변에 꼽은 AI 수 → 평균 순위)는 `derived`에 계산 과정을 남겨 두었고, 화면에 **“화면 자체 참고 순위”**라고 명시합니다. GenRank 공식 카테고리 순위(`rankings`)와 섞지 않습니다.
 - 실패 시: 핵심 호출이 재시도 끝에 실패하면 스크립트가 **non-zero로 종료하고 파일을 쓰지 않아** 이전 스냅샷이 그대로 유지됩니다.
@@ -110,7 +111,7 @@
 
 ## 7. 직접 내려받아 실행하기
 
-필요한 것: 저장소와 **정적 파일 서버 하나**(Node·npm 설치·빌드 과정 없음). 키가 없어도 화면은 그대로 열립니다(이미 저장된 `data/week-latest.json`을 읽기 때문).
+필요한 것: 저장소와 **정적 파일 서버 하나**(Node·npm 설치·빌드 과정 없음). 키가 없어도 화면은 그대로 열립니다(이미 저장된 `data/week-latest.js`를 동기 로드해 바로 그리고 `data/week-latest.json`을 백그라운드로 확인하기 때문).
 
 ```bash
 git clone https://github.com/jinrov41-spec/ai-cert-counselor.git
@@ -133,7 +134,7 @@ python3 scripts/verify_snapshot.py data/week-latest.json
 
 - API 키는 **GitHub Actions 저장소 Secret `GENRANK_API_KEY`**에만 있습니다. 워크플로(`.github/workflows/refresh.yml`)가 실행 중에만 환경변수로 주입합니다.
 - 수집 스크립트는 키를 출력·파일 기록·해시 저장하지 않습니다. 스냅샷 검증 스크립트는 저장소·데이터에 `grk_…` 패턴이 있으면 실패합니다.
-- **브라우저는 API를 직접 부르지 않습니다**(GenRank API는 CORS 헤더가 없어 브라우저 호출 자체가 불가). 정적 사이트는 `data/week-latest.json` 하나만 읽습니다 → 네트워크 탭에 키·외부 요청 0건.
+- **브라우저는 API를 직접 부르지 않습니다**(GenRank API는 CORS 헤더가 없어 브라우저 호출 자체가 불가). 정적 사이트는 같은 주간 스냅샷인 `data/week-latest.js`(동기 로드)와 `data/week-latest.json`(백그라운드 확인)만 읽습니다 → 네트워크 탭에 키·외부 요청 0건.
 - `.gitignore`에 `.env`, `.env.*`를 넣었고, 저장소와 커밋 기록에 키 평문이 없는지 검사했습니다(아래 “만든 과정”).
 - 서버·로그인·쿠키·외부 분석 도구·외부 폰트·CDN 없음. 유일한 외부 링크는 ③의 인용 원문 링크(사용자가 누를 때만 열림)와 GenRank API 문서 링크입니다.
 

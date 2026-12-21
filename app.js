@@ -1,8 +1,10 @@
 /* ==========================================================================
    AI 자격증 상담소 — app.js
-   Reads data/week-latest.json (GenRank.com API v2 weekly snapshot) and renders
-   an editorial comparison report. No server, no login, no analytics, no extra
-   API calls — the ‘결제 전 3신호’ verdict card is computed from the snapshot.
+   Renders instantly from the embedded snapshot data/week-latest.js
+   (window.__GENRANK_SNAPSHOT__, loaded synchronously) and then verifies the
+   same weekly snapshot in the background via data/week-latest.json. No server,
+   no login, no analytics, no extra network calls — the ‘결제 전 3신호’ verdict
+   card is computed from the snapshot.
    ========================================================================== */
 (() => {
   'use strict';
@@ -1678,29 +1680,64 @@
     }
   }
 
+  /* Embedded snapshot (data/week-latest.js → window.__GENRANK_SNAPSHOT__): render at 0 ms. */
+  function embeddedSnapshot() {
+    const snap = window.__GENRANK_SNAPSHOT__;
+    return snap && Array.isArray(snap.scenarios) && snap.scenarios.length ? snap : null;
+  }
+
+  function renderWithData(data, opts) {
+    if (!data || !Array.isArray(data.scenarios) || !data.scenarios.length) {
+      state.data = data || null;
+      showEmpty(data);
+      return false;
+    }
+    const keep = !!(opts && opts.keepScenario && state.scenarioId);
+    state.data = data;
+    const hash = readHash();
+    const keptScenario = keep ? data.scenarios.find((s) => s.id === state.scenarioId) : null;
+    const initial = keptScenario || (hash && data.scenarios.find((s) => s.id === hash.scenarioId)) || data.scenarios[0];
+    state.scenarioId = initial.id;
+    const keptTrend = keep ? state.trendMode : 'all';
+    state.trendMode = keptTrend || 'all';
+    const c0 = buildContext(initial);
+    const hashCert = hash && hash.certName ? { id: '', name: hash.certName } : null;
+    const hashRow = hashCert ? c0.consensus.find((r) => r.name === hashCert.name) : null;
+    const prevCert = keep && state.cert ? state.cert : null;
+    const prevRow = prevCert ? c0.consensus.find((r) => r.id === prevCert.id || r.name === prevCert.name) : null;
+    state.cert = prevRow ? { id: prevRow.id, name: prevRow.name } : hashRow ? { id: hashRow.id, name: hashRow.name } : (hashCert && hashCert.name) ? hashCert : defaultCertFor(c0);
+    hydrateStatic(data);
+    syncBarHeight();
+    renderScenarioCards();
+    renderReport();
+    updateHash();
+    return true;
+  }
+
+  async function refreshLatest(embedded) {
+    try {
+      const data = await fetchData();
+      if (!data || !Array.isArray(data.scenarios) || !data.scenarios.length) return;
+      if (JSON.stringify(data) === JSON.stringify(embedded)) return; // same weekly snapshot, nothing to redraw
+      renderWithData(data, { keepScenario: true });
+    } catch (err) {
+      // The embedded snapshot is already on screen; a failed background refresh changes nothing.
+      try { console.info('[AI 자격증 상담소] 최신 스냅샷 확인 생략(오프라인/오류):', err && err.message); } catch (_) { /* noop */ }
+    }
+  }
+
   async function init() {
+    const embedded = embeddedSnapshot();
+    if (embedded) {
+      state.trendMode = 'all';
+      renderWithData(embedded, { keepScenario: false });
+      refreshLatest(embedded);
+      return;
+    }
     showLoading();
     try {
       const data = await fetchData();
-      if (!data || !Array.isArray(data.scenarios) || !data.scenarios.length) {
-        state.data = data || null;
-        showEmpty(data);
-        return;
-      }
-      state.data = data;
-      const hash = readHash();
-      const initial = (hash && data.scenarios.find((s) => s.id === hash.scenarioId)) || data.scenarios[0];
-      state.scenarioId = initial.id;
-      state.trendMode = 'all';
-      const c0 = buildContext(initial);
-      const hashCert = hash && hash.certName ? { id: '', name: hash.certName } : null;
-      const hashRow = hashCert ? c0.consensus.find((r) => r.name === hashCert.name) : null;
-      state.cert = hashRow ? { id: hashRow.id, name: hashRow.name } : (hashCert && hashCert.name) ? hashCert : defaultCertFor(c0);
-      hydrateStatic(data);
-      syncBarHeight();
-      renderScenarioCards();
-      renderReport();
-      updateHash();
+      renderWithData(data);
     } catch (err) {
       showError(err);
     }
