@@ -30,8 +30,10 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -118,6 +120,9 @@ class GenRankClient:
         self.requests = 0
         self.quota = {"day_remaining": None, "day_limit": None, "month_remaining": None, "month_limit": None}
         self.errors = []
+        # Successful GET responses kept verbatim (body bytes + ETag) for data/raw/.
+        # The Authorization header (API key) is never stored here.
+        self.captures = []
 
     def _pace(self) -> None:
         wait = self._last_call + self._min_interval - time.monotonic()
@@ -144,7 +149,23 @@ class GenRankClient:
                 with urllib.request.urlopen(req, timeout=45) as res:
                     body = res.read()
                     self._read_headers(res.headers)
-                    return json.loads(body.decode("utf-8"))
+                    headers = {k.lower(): v for k, v in res.headers.items()}
+                    status = getattr(res, "status", None) or res.getcode() or 200
+                    payload = json.loads(body.decode("utf-8"))
+                    self.captures.append(
+                        {
+                            "path": path.strip("/"),
+                            "query": query,
+                            "url": url,
+                            "status": int(status),
+                            "etag": headers.get("etag"),
+                            "last_modified": headers.get("last-modified"),
+                            "content_type": headers.get("content-type"),
+                            "fetched_at": utc_now_iso(),
+                            "body": body,
+                        }
+                    )
+                    return payload
             except urllib.error.HTTPError as err:
                 self._last_call = time.monotonic()
                 self.requests += 1
@@ -217,6 +238,88 @@ def week_label(week_start: str) -> str:
 
 def kst_now() -> dt.datetime:
     return dt.datetime.now(tz=KST)
+
+
+def utc_now_iso() -> str:
+    return dt.datetime.now(tz=dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def raw_response_filename(seq: int, capture: dict) -> str:
+    """Deterministic, readable file name for one raw API response.
+
+    e.g. 19_questions__learning-best-general__results.json
+         04_categories__q-학습.json
+    """
+    slug = capture["path"].replace("/", "__")
+    tags = []
+    for pair in (capture.get("query") or "").split("&"):
+        key, _, value = pair.partition("=")
+        if not key or key == "language":
+            continue
+        value = urllib.parse.unquote_plus(value)
+        value = re.sub(r"[^0-9A-Za-z가-힣._-]+", "-", value).strip("-")[:24]
+        tags.append(f"{key}-{value}" if value else key)
+    suffix = ("__" + "__".join(tags)) if tags else ""
+    return f"{seq:02d}_{slug}{suffix}.json"
+
+
+def write_raw_responses(out_dir: str, snapshot: dict, captures: list) -> dict:
+    """L1 — save every API response body verbatim under data/raw/{week_start}/.
+
+    The API key lives only in the request header and is never written. Each file's
+    ETag, byte size and SHA-256 are recorded in snapshot['provenance'] so the
+    verification script can re-hash the files and the site can link to them.
+    """
+    week = snapshot["week_start"]
+    raw_dir = os.path.join(out_dir, "raw", week)
+    os.makedirs(raw_dir, exist_ok=True)
+    requests_meta = []
+    keep = set()
+    for seq, cap in enumerate(captures, 1):
+        filename = raw_response_filename(seq, cap)
+        keep.add(filename)
+        full = os.path.join(raw_dir, filename)
+        fd, tmp_path = tempfile.mkstemp(prefix=".tmp-", suffix=".json", dir=raw_dir)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(cap["body"])
+            os.chmod(tmp_path, 0o644)
+            os.replace(tmp_path, full)
+        except Exception:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
+        requests_meta.append(
+            {
+                "seq": seq,
+                "file": filename,
+                "method": "GET",
+                "path": "/" + cap["path"],
+                "query": cap["query"],
+                "url": cap["url"],
+                "status": cap["status"],
+                "etag": cap.get("etag"),
+                "content_type": cap.get("content_type"),
+                "bytes": len(cap["body"]),
+                "sha256": hashlib.sha256(cap["body"]).hexdigest(),
+                "fetched_at": cap["fetched_at"],
+            }
+        )
+    # keep only this run's responses (a retried request is not saved)
+    for name in os.listdir(raw_dir):
+        if name.endswith(".json") and name not in keep:
+            os.remove(os.path.join(raw_dir, name))
+    provenance = {
+        "raw_dir": f"raw/{week}",
+        "captured_at": utc_now_iso(),
+        "note": "GenRank API v2 응답 원문 그대로 · Authorization 헤더(API 키)는 저장하지 않음 · ETag·SHA-256 기록",
+        "response_count": len(requests_meta),
+        "requests": requests_meta,
+    }
+    snapshot["provenance"] = provenance
+    return provenance
 
 
 def pick_question(questions, spec):
@@ -721,6 +824,7 @@ def main(argv=None) -> int:
     }
 
     out_dir = args.out_dir
+    provenance = write_raw_responses(out_dir, snapshot, client.captures)
     week_file = os.path.join(out_dir, f"week-{snapshot['week_start']}.json")
     latest_file = os.path.join(out_dir, "week-latest.json")
     week_js_file = os.path.join(out_dir, f"week-{snapshot['week_start']}.js")
@@ -739,6 +843,7 @@ def main(argv=None) -> int:
         q = sc["question"]
         print(f"  - {sc['id']}: {q.get('slug')} ({sc.get('matched_by')}) · {q.get('text')}")
     print(f"wrote {week_file} and {latest_file} (plus week-latest.js)")
+    print(f"wrote {provenance['response_count']} raw API responses under {os.path.join(out_dir, 'raw', snapshot['week_start'])}/ (ETag·sha256 in provenance)")
     return 0
 
 

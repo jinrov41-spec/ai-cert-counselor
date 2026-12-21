@@ -33,13 +33,33 @@
   const SERIES_COLORS = ['#2a6f97', '#c9643b', '#2e9e4f', '#5b5fbf', '#c79a1e', '#8e6bb0'];
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
+  /* 학원비 결제 판정서 — 입력 2탭(예산·기간)과 규칙(페이지·README에 공개) */
+  const PAYMENT_BUDGETS = [
+    { id: 'free', label: '0원 · 무료/국비' },
+    { id: 'mid', label: '10~30만원' },
+    { id: 'high', label: '40만원 이상' },
+  ];
+  const PAYMENT_TIMES = [
+    { id: 'month', label: '이번 달 안에' },
+    { id: 'quarter', label: '3개월 이내' },
+    { id: 'half', label: '6개월 이상' },
+  ];
+  const VERDICT_HEADLINES = { ok: '지금 결제 OK', free: '무료·국비부터', wait: '한 주 더 지켜보기', check: '재확인 필요' };
+  const FREE_KEYWORD = /(내일배움카드|국민내일배움|평생학습|K-MOOC|EBS|HRD|고용24|내일센터|일자리\s*지원센터|GSEEK|경기도\s*지식|무료|국비|장학)/;
+  const APP_URL = 'https://jinrov41-spec.github.io/ai-cert-counselor/';
+  const REPO_URL = 'https://github.com/jinrov41-spec/ai-cert-counselor';
+
   const state = {
     data: null,
     scenarioId: null,
     cert: null, // { id, name }
     trendMode: 'all',
     bookmarks: loadBookmarks(),
+    payment: { budget: null, time: null },
   };
+  let sheetOpener = null;
+  let currentSheetVerdict = null;
+  let lastCardFile = null;
 
   /* ------------------------------------------------------------------ utils */
   function h(tag, props, ...kids) {
@@ -588,6 +608,7 @@
     reportEl.appendChild(renderSectionTrend(c));
     reportEl.appendChild(renderSectionPairs(c));
     reportEl.appendChild(renderSectionCitations(c));
+    reportEl.appendChild(renderSectionVerify(c));
 
     renderCertBar();
     renderPairs();
@@ -663,6 +684,37 @@
       per,
     };
   }
+  /* 이번 주 이 질문에 대한 6곳 답변의 인용(responses[].citations[]) 기준 — ② 근거 신호와 판정서에 사용.
+     카테고리 4주 집계(citationEvidence)와 구분한다. */
+  function responseCitationEvidence(c) {
+    const officialTypes = GROUPS.find((g) => g.id === 'official').types;
+    let total = 0;
+    let official = 0;
+    const officialByModel = new Map();
+    const officialDomains = [];
+    for (const m of c.models) {
+      const r = c.responsesByModel.get(m.modelId);
+      if (!r) continue;
+      const cites = r.citations || [];
+      const off = cites.filter((x) => officialTypes.includes(x.type));
+      total += cites.length;
+      official += off.length;
+      if (off.length) {
+        officialByModel.set(m.modelId, off.length);
+        for (const x of off) {
+          if (x.domain && !officialDomains.includes(x.domain)) officialDomains.push(x.domain);
+        }
+      }
+    }
+    const share = total ? Math.round((official / total) * 100) : 0;
+    const level = !total ? 'none' : share >= 50 ? 'good' : share >= 25 ? 'mid' : 'weak';
+    return { total, official, share, level, officialByModel, officialDomains };
+  }
+  function freeCandidates(c) {
+    return c.consensus
+      .filter((r) => FREE_KEYWORD.test(r.name) && r.total > 0)
+      .sort((a, b) => b.mentioning - a.mentioning || b.total - a.total || a.name.localeCompare(b.name, 'ko'));
+  }
   function weeklySeriesFor(c, cert) {
     const weekly = c.weekly || [];
     return weekly.map((w) => {
@@ -712,19 +764,19 @@
       num1.push('최근 4주 답변 집계에 없음');
     }
 
-    /* ② 근거 출처 — 공공·공식 비율 */
+    /* ② 근거 출처 — 이번 주 이 질문에 대한 6곳 답변의 인용 유형 중 공공·공식 비율 */
     let s2 = 'mid';
     let word2 = '집계 없음';
     const num2 = [];
-    const ev = citationEvidence(c);
-    if (ev) {
-      if (ev.share >= 50) { s2 = 'good'; word2 = '공공·공식 위주'; }
-      else if (ev.share >= 25) { s2 = 'mid'; word2 = '혼합'; }
+    const rev = responseCitationEvidence(c);
+    if (rev.total > 0) {
+      if (rev.share >= 50) { s2 = 'good'; word2 = '공공·공식 위주'; }
+      else if (rev.share >= 25) { s2 = 'mid'; word2 = '혼합'; }
       else { s2 = 'low'; word2 = '블로그·포털 위주'; }
-      num2.push(`인용 ${ev.total}건 중 ${ev.share}%`);
+      num2.push(`이번 주 답변 인용 ${rev.total}건 중 ${rev.official}건(${rev.share}%)`);
     } else {
       s2 = 'low';
-      num2.push('이번 주 출처 집계 없음');
+      num2.push('이번 주 답변에 인용 없음');
     }
 
     /* ③ 9주 추이 */
@@ -775,7 +827,7 @@
     else if (fpRow.count >= totalModels) agreeTxt = `${totalModels}곳 모두 1순위`;
     else if (fpTied.length) agreeTxt = `1순위 ${fpRow.count}/${totalModels}곳(공동 ${fpTied.length + 1}개)`;
     else agreeTxt = `1순위 ${fpRow.count}/${totalModels}곳`;
-    const evTxt = s2 === 'good' ? '근거도 공공·공식 위주' : s2 === 'mid' ? '근거는 혼합' : (ev ? '근거는 블로그·포털 위주' : '근거 집계 없음');
+    const evTxt = s2 === 'good' ? '근거도 공공·공식 위주' : s2 === 'mid' ? '근거는 혼합' : (rev.total ? (rev.official === 0 ? '근거는 블로그·포털 위주(공공·공식 0건)' : '근거는 블로그·포털 위주') : '근거 집계 없음');
     const trTxt = word3 === '이력 없음' ? '9주 이력 없음' : word3 === '이번 주 밖' ? '이번 주 밖' : `9주 추이 ${word3}`;
     const soText = `${agreeTxt} · ${evTxt} · ${trTxt} → 공식 기관에서 확인.`;
 
@@ -784,16 +836,22 @@
       s2, word2, num2,
       s3, word3, num3,
       soText,
+      respEv: rev,
       fpTitle: fpRow ? `1순위 ${fpRow.count}/${totalModels}곳${vCount ? ` (표기 다른 ${fpVariants.map((r) => r.name).join('·')} ${vCount}곳 합치면 ${totalModels}곳)` : ''}` : '',
     };
   }
   function verdictRow(label, fullName, sig, word, nodes) {
+    const tip = label === '①'
+      ? '최근 4주 답변에서 몇 곳이 꺼냈는지와 1순위로 꼽은 AI 수'
+      : label === '② 근거'
+        ? '이번 주 이 질문에 대한 6곳 답변의 인용 유형 중 공공·공식(공공기관+참고자료) 비율'
+        : '9주 순위 추이(비율·직전 주 대비 순위 변동)';
     return h('li', { class: 'verdict-row' },
       h('span', { class: `verdict-sig is-${sig}`, title: `${fullName}: ${word}` },
         h('span', { class: 'sig-dot', 'aria-hidden': 'true', text: sigChar(sig) }),
         ` ${label} ${word}`
       ),
-      h('span', { class: 'verdict-num', title: label === '①' ? '최근 4주 답변에서 몇 곳이 꺼냈는지와 1순위로 꼽은 AI 수' : null }, ...nodes)
+      h('span', { class: 'verdict-num', title: tip }, ...nodes)
     );
   }
   function renderVerdict() {
@@ -815,9 +873,516 @@
         verdictRow('② 근거', '근거 출처', v.s2, v.word2, v.num2),
         verdictRow('③', '9주 추이', v.s3, v.word3, v.num3)
       ),
-      h('p', { class: 'verdict-so' }, h('b', { text: '그래서' }), ' ', v.soText)
+      h('p', { class: 'verdict-so' }, h('b', { text: '그래서' }), ' ', v.soText),
+      h('button', {
+        type: 'button', class: 'verdict-cta', id: 'verdict-cta',
+        'aria-label': '학원비 결제 판정서 받기 — 예산과 기간을 고르면 판정과 저장용 PNG 카드를 만듭니다',
+        onclick: () => openVerdictSheet(),
+        text: '학원비 결제 판정서 받기 — 예산·기간 2탭 →',
+      })
     );
     slot.appendChild(aside);
+  }
+
+  /* ------------------------------------------------- ‘학원비 결제 판정서’ */
+  /* 규칙(페이지·README·PNG 카드에 공개 · 스냅샷 값만 사용):
+     A 합의 = 4주 언급 ≥5/6 그리고 1순위 합의(표기 이형 포함) ≥4/6 → 2 /
+              둘 중 하나만(4주 언급 ≥5/6 또는 1순위 합의 ≥3/6) → 1 / 그 외 → 0
+     B 근거 = 이번 주 이 질문 답변 6곳의 인용 중 공공·공식(public+reference) 비중
+              ≥50% good · ≥25% mid · <25% weak
+     T 추이 = 3신호 ③ 상태(good 2 · mid 1 · low 0)
+     판정: 예산 0원 → 무료·국비부터 /
+           A+T≥4 이고 (예산 40만원 이상 → B=good) → 지금 결제 OK /
+           A+T≥3 → 예산 40만원 이상 & B≠good → 재확인 필요 · 기간 6개월 이상 → 한 주 더 지켜보기 · 그 외 재확인 필요 /
+           그 외 → 재확인 필요(AI 답도 흔들려요) */
+  function classifyPaymentVerdict(A, B, T, budget, time) {
+    if (budget === 'free') return 'free';
+    if (A + T >= 4 && !(budget === 'high' && B !== 'good')) return 'ok';
+    if (A + T >= 3) {
+      if (budget === 'high' && B !== 'good') return 'check';
+      if (time === 'half') return 'wait';
+      return 'check';
+    }
+    return 'check';
+  }
+
+  function paymentInputs(c) {
+    const cert = state.cert;
+    if (!cert || !cert.name) return null;
+    const v = buildVerdictData(c);
+    if (!v) return null;
+    const totalModels = c.models.length || 6;
+    const row = findConsensusRow(c, cert);
+    const fp = firstPickCounts(c);
+    const fpRow = fp.find((r) => r.name === cert.name) || null;
+    const fpVariants = fpRow ? fp.filter((r) => r !== fpRow && isVariantOf(r.name, cert.name)) : [];
+    const vCount = fpVariants.reduce((a, r) => a + r.count, 0);
+    const combined = fpRow ? fpRow.count + vCount : 0;
+    const mentionHi = !!row && (row.mentioning || 0) >= totalModels - 1;
+    let A = 0;
+    if (mentionHi && combined >= 4) A = 2;
+    else if (mentionHi || combined >= 3) A = 1;
+    const T = v.s3 === 'good' ? 2 : v.s3 === 'mid' ? 1 : 0;
+    const B = v.respEv ? v.respEv.level : 'none';
+    return { cert, totalModels, row, fp, fpRow, fpVariants, vCount, combined, mentionHi, A, B, T, v, respEv: v.respEv, free: freeCandidates(c) };
+  }
+
+  function computePaymentVerdict(c, budget, time) {
+    const inp = paymentInputs(c);
+    if (!inp) return null;
+    const { A, B, T, v, respEv, row, fpRow, totalModels, combined } = inp;
+    const kind = classifyPaymentVerdict(A, B, T, budget, time);
+    const headline = VERDICT_HEADLINES[kind];
+    const weakB = B !== 'good';
+    let explain;
+    let next = '공식 기관에서 응시 자격·수수료를 확인한 뒤 결정하세요.';
+    if (kind === 'free') {
+      if (inp.free.length) {
+        const top = inp.free.slice(0, 3).map((r) => `${r.name} ${r.mentioning}곳(${r.total}회)`).join(' · ');
+        explain = `결제 전에 무료·국비 루트를 먼저 보세요: ${top}`;
+      } else {
+        explain = '무료·국비 자원은 이 질문 답변에 안 나와요 — 공식 기관에서 국비 지원 확인';
+      }
+      next = '내일배움카드·국민취업지원제도 등 공식 기관에서 지원 대상·한도를 확인하세요.';
+    } else if (kind === 'ok') {
+      explain = 'AI 6곳 답이 흔들리지 않아요. 결제 전에 공식 기관에서 응시 자격·수수료만 확인하세요.'
+        + (weakB ? ' 단, 근거는 블로그·포털 위주 — 공식 기관에서 교차 확인.' : '');
+    } else if (kind === 'wait') {
+      explain = '지금은 경계선이에요. ★ 찜해 두면 다음 주 월요일 갱신 때 지난주 대비 변동이 맨 위에 뜹니다.';
+      next = '★ 찜해 두고 다음 주 갱신 때 변동을 확인하세요.';
+    } else if (A + T >= 3 && budget === 'high' && weakB) {
+      explain = `고액 결제인데 공공·공식 근거 ${respEv.official}건뿐(이번 주 답변 인용 ${respEv.total}건 중 ${respEv.share}%) — 공식 기관 확인 필수.`;
+    } else if (A + T >= 3) {
+      const ranked = inp.fp.filter((r) => r.count > 0).slice(0, 4);
+      const split = ranked.length > 1 && ranked[0].count < totalModels
+        ? `1순위가 갈렸어요(${ranked.map((r) => `${r.name} ${r.count}`).join(' · ')}) 또는 최근 조정. `
+        : '최근 조정이 있거나 근거가 약해요. ';
+      explain = `${split}공식 기관에서 응시 자격·수수료를 확인한 뒤 결정하세요.`;
+    } else {
+      explain = 'AI 답도 흔들려요 — 다른 후보와 비교해 보세요.';
+    }
+
+    /* 가장 가까운 대안 조건 1개 (한 가지만 바꿨을 때 판정이 달라지는 경우) */
+    const rank = { ok: 0, free: 1, wait: 2, check: 3 };
+    let alt = null;
+    let altRank = 99;
+    for (const b of PAYMENT_BUDGETS) {
+      if (b.id === budget) continue;
+      const k = classifyPaymentVerdict(A, B, T, b.id, time);
+      if (k === kind || rank[k] >= altRank) continue;
+      altRank = rank[k];
+      alt = `다른 조건: 예산 ‘${b.label}’ → ${VERDICT_HEADLINES[k]}`;
+    }
+    for (const t of PAYMENT_TIMES) {
+      if (t.id === time) continue;
+      const k = classifyPaymentVerdict(A, B, T, budget, t.id);
+      if (k === kind || rank[k] >= altRank) continue;
+      altRank = rank[k];
+      alt = `다른 조건: 기간 ‘${t.label}’ → ${VERDICT_HEADLINES[k]}`;
+    }
+
+    const ev1Text = `${row ? `4주 언급 ${row.mentioning}/${totalModels}곳` : '4주 언급 집계 없음'}${fpRow ? ` · 1순위 ${fpRow.count}/${totalModels}곳${inp.vCount > 0 ? `(합쳐 ${combined}곳)` : ''}` : ' · 1순위 0곳'}`;
+    const ev2Text = `이번 주 답변 인용 ${respEv.total}건 중 공공·공식 ${respEv.official}건(${respEv.share}%)`;
+    const ev3Text = v.num3.join('').replace(/^ · /, '');
+    const evidence = [
+      { idx: '①', sig: v.s1, text: ev1Text },
+      { idx: '②', sig: v.s2, text: ev2Text },
+      { idx: '③', sig: v.s3, text: `${v.word3} · ${ev3Text}` },
+    ];
+    return { kind, headline, explain, next, alt, evidence, inputs: inp };
+  }
+
+  function sheetTargetLine(c) {
+    const data = state.data;
+    return `‘${state.cert ? state.cert.name : '—'}’ · ${c.sc.label} · ${data.week_label}주 (${data.week_start}) 측정 · 출처: GenRank.com`;
+  }
+  function makeChip(label, pressed, onclick, dataset) {
+    return h('button', {
+      type: 'button', class: 'chip', 'aria-pressed': pressed ? 'true' : 'false',
+      dataset: dataset || null, onclick,
+    }, pressed ? `✓ ${label}` : label);
+  }
+  function fillSheetControls(c) {
+    const goal = document.getElementById('sheet-goal');
+    const budget = document.getElementById('sheet-budget');
+    const time = document.getElementById('sheet-time');
+    const target = document.getElementById('sheet-target');
+    if (target) target.textContent = sheetTargetLine(c);
+    if (goal) {
+      goal.textContent = '';
+      goal.appendChild(h('span', { class: 'sheet-q-label', text: '목표' }));
+      goal.appendChild(h('div', { class: 'chip-row' }, state.data.scenarios.map((sc) => makeChip(
+        sc.label, sc.id === state.scenarioId,
+        () => switchScenarioInSheet(sc.id), { goal: sc.id }
+      ))));
+    }
+    if (budget) {
+      budget.textContent = '';
+      budget.appendChild(h('span', { class: 'sheet-q-label', text: '예산' }));
+      budget.appendChild(h('div', { class: 'chip-row' }, PAYMENT_BUDGETS.map((b) => makeChip(
+        b.label, state.payment.budget === b.id,
+        () => {
+          state.payment.budget = b.id;
+          renderVerdictSheet();
+          const el = document.querySelector(`#sheet-budget .chip[data-val="${b.id}"]`);
+          if (el) el.focus();
+        }, { val: b.id }
+      ))));
+    }
+    if (time) {
+      time.textContent = '';
+      time.appendChild(h('span', { class: 'sheet-q-label', text: '기간' }));
+      time.appendChild(h('div', { class: 'chip-row' }, PAYMENT_TIMES.map((t) => makeChip(
+        t.label, state.payment.time === t.id,
+        () => {
+          state.payment.time = t.id;
+          renderVerdictSheet();
+          const el = document.querySelector(`#sheet-time .chip[data-val="${t.id}"]`);
+          if (el) el.focus();
+        }, { val: t.id }
+      ))));
+    }
+  }
+
+  function renderVerdictSheet() {
+    const c = ctx();
+    const prev = document.getElementById('sheet-preview');
+    if (prev) prev.hidden = true;
+    lastCardFile = null;
+    fillSheetControls(c);
+    const result = document.getElementById('sheet-result');
+    if (!result) return;
+    result.textContent = '';
+    const { budget, time } = state.payment;
+    if (!budget || !time) {
+      currentSheetVerdict = null;
+      result.appendChild(h('p', { class: 'sheet-hint', text: '예산과 기간을 고르면 판정이 나와요.' }));
+      return;
+    }
+    const pv = computePaymentVerdict(c, budget, time);
+    if (!pv) return;
+    currentSheetVerdict = pv;
+    result.appendChild(h('div', { class: `sheet-stamp is-${pv.kind}` },
+      h('span', { class: 'sheet-stamp-kicker', text: '판 정' }),
+      h('strong', { class: 'sheet-verdict-label', text: pv.headline })
+    ));
+    result.appendChild(h('p', { class: 'sheet-desc', text: pv.explain }));
+    result.appendChild(h('ul', { class: 'sheet-evidence' }, pv.evidence.map((e) => h('li', { class: 'sheet-ev' },
+      h('span', { class: 'sheet-ev-txt', text: `${e.idx} ${e.text}` }),
+      h('span', { class: `sheet-ev-sig is-${e.sig}`, 'aria-hidden': 'true', text: sigChar(e.sig) })
+    ))));
+    result.appendChild(h('p', { class: 'sheet-next' }, h('b', { text: '다음: ' }), pv.next));
+    if (pv.alt) result.appendChild(h('p', { class: 'sheet-alt', text: pv.alt }));
+  }
+
+  function restoreSheetFocus() {
+    if (sheetOpener && document.contains(sheetOpener)) sheetOpener.focus();
+    else {
+      const cta = document.getElementById('verdict-cta');
+      if (cta) cta.focus();
+    }
+  }
+  function openVerdictSheet() {
+    const sheet = document.getElementById('verdict-sheet');
+    if (!sheet) return;
+    sheetOpener = document.getElementById('verdict-cta') || document.activeElement;
+    renderVerdictSheet();
+    if (typeof sheet.showModal === 'function') {
+      if (!sheet.open) sheet.showModal();
+    } else {
+      sheet.setAttribute('open', '');
+      sheet.classList.add('is-fallback');
+    }
+  }
+  function closeVerdictSheet() {
+    const sheet = document.getElementById('verdict-sheet');
+    if (!sheet) return;
+    if (typeof sheet.close === 'function' && sheet.open) sheet.close();
+    else {
+      sheet.removeAttribute('open');
+      sheet.classList.remove('is-fallback');
+      restoreSheetFocus();
+    }
+  }
+  function switchScenarioInSheet(id) {
+    if (!state.data.scenarios.some((s) => s.id === id)) return;
+    state.scenarioId = id;
+    state.trendMode = 'all';
+    state.cert = defaultCertFor(ctx());
+    updateHash();
+    syncBarHeight();
+    renderScenarioCards();
+    renderReport();
+    sheetOpener = document.getElementById('verdict-cta') || sheetOpener;
+    renderVerdictSheet();
+    const chip = document.querySelector(`#sheet-goal .chip[data-goal="${id}"]`);
+    if (chip) chip.focus();
+  }
+
+  /* 1080×1350 PNG 카드 — Canvas API 직접 그리기, 외부 라이브러리·폰트·이미지 0 */
+  function wrapCanvasText(g, text, maxWidth) {
+    const out = [];
+    for (const para of String(text == null ? '' : text).split('\n')) {
+      let line = '';
+      for (const word of para.split(' ')) {
+        const trial = line ? `${line} ${word}` : word;
+        if (g.measureText(trial).width <= maxWidth) { line = trial; continue; }
+        if (line) out.push(line);
+        if (g.measureText(word).width <= maxWidth) { line = word; continue; }
+        let chunk = '';
+        for (const ch of Array.from(word)) {
+          if (chunk && g.measureText(chunk + ch).width > maxWidth) { out.push(chunk); chunk = ch; }
+          else chunk += ch;
+        }
+        line = chunk;
+      }
+      out.push(line);
+    }
+    return out;
+  }
+  function fitCanvasFont(g, text, weight, family, maxSize, minSize, maxWidth) {
+    let size = maxSize;
+    g.font = `${weight} ${size}px ${family}`;
+    while (g.measureText(text).width > maxWidth && size > minSize) {
+      size -= 2;
+      g.font = `${weight} ${size}px ${family}`;
+    }
+    return size;
+  }
+  function drawVerdictCard(c, pv) {
+    const W = 1080;
+    const H = 1350;
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const g = canvas.getContext('2d');
+    const data = state.data;
+    const sc = c.sc;
+    const ink = '#191712';
+    const paper = '#f6f2e9';
+    const paper2 = '#efeadf';
+    const accent = '#b8402a';
+    const muted = '#6f685c';
+    const green = '#1f6b4f';
+    const amber = '#8a5a12';
+    const F = '"Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", "Noto Sans CJK KR", system-ui, sans-serif';
+    const SERIF = '"Nanum Myeongjo", "Noto Serif KR", "Noto Serif CJK KR", "AppleMyungjo", Georgia, serif';
+    const M = 78;
+    const innerW = W - M * 2;
+
+    g.fillStyle = paper;
+    g.fillRect(0, 0, W, H);
+    g.strokeStyle = ink;
+    g.lineWidth = 6;
+    g.strokeRect(24, 24, W - 48, H - 48);
+    g.textBaseline = 'alphabetic';
+
+    /* header */
+    g.fillStyle = ink;
+    g.textAlign = 'left';
+    g.font = `800 30px ${F}`;
+    g.fillText('AI 자격증 상담소 · 학원비 결제 판정서', M, 92);
+    g.fillStyle = muted;
+    g.textAlign = 'right';
+    g.font = `700 26px ${F}`;
+    g.fillText(`${data.week_label}주 · ${data.week_start} 측정`, W - M, 92);
+    g.strokeStyle = '#c9c0ae';
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(M, 118);
+    g.lineTo(W - M, 118);
+    g.stroke();
+
+    /* question */
+    g.textAlign = 'left';
+    g.fillStyle = ink;
+    g.font = `800 42px ${SERIF}`;
+    let y = 180;
+    const qLines = wrapCanvasText(g, `“${sc.question.text}”`, innerW).slice(0, 2);
+    for (const ln of qLines) { g.fillText(ln, M, y); y += 54; }
+
+    /* verdict stamp box */
+    const boxX = M;
+    const boxY = Math.max(y + 6, 258);
+    const boxW = innerW;
+    const boxH = 320;
+    g.fillStyle = paper2;
+    g.fillRect(boxX, boxY, boxW, boxH);
+    const kindColor = pv.kind === 'ok' ? green : pv.kind === 'free' ? accent : pv.kind === 'wait' ? amber : ink;
+    g.strokeStyle = kindColor;
+    g.lineWidth = 5;
+    g.strokeRect(boxX, boxY, boxW, boxH);
+    g.textAlign = 'center';
+    g.fillStyle = accent;
+    g.font = `800 28px ${F}`;
+    g.fillText('판 정', W / 2, boxY + 54);
+    let labelSize = 88;
+    g.font = `900 ${labelSize}px ${SERIF}`;
+    while (g.measureText(pv.headline).width > boxW - 60 && labelSize > 56) {
+      labelSize -= 6;
+      g.font = `900 ${labelSize}px ${SERIF}`;
+    }
+    g.fillStyle = kindColor;
+    g.fillText(pv.headline, W / 2, boxY + 160);
+    g.fillStyle = ink;
+    g.font = `600 28px ${F}`;
+    const expLines = wrapCanvasText(g, pv.explain, boxW - 70).slice(0, 3);
+    let ey = boxY + 212;
+    for (const ln of expLines) { g.fillText(ln, W / 2, ey); ey += 40; }
+
+    /* target */
+    let ty = boxY + boxH + 70;
+    g.textAlign = 'left';
+    g.fillStyle = muted;
+    g.font = `800 26px ${F}`;
+    g.fillText('대상', M, ty);
+    g.fillStyle = ink;
+    fitCanvasFont(g, state.cert ? state.cert.name : '—', 800, SERIF, 34, 24, innerW - 76);
+    g.fillText(state.cert ? state.cert.name : '—', M + 76, ty);
+
+    /* evidence rows */
+    ty += 34;
+    g.strokeStyle = '#c9c0ae';
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(M, ty);
+    g.lineTo(W - M, ty);
+    g.stroke();
+    ty += 20;
+    const sigText = ['①', '②', '③'];
+    pv.evidence.forEach((e, i) => {
+      const ry = ty + 28 + i * 66;
+      const line = `${sigText[i]} ${e.text}`;
+      g.textAlign = 'left';
+      g.fillStyle = ink;
+      fitCanvasFont(g, line, 700, F, 29, 20, innerW - 70);
+      g.fillText(line, M, ry);
+      g.textAlign = 'right';
+      g.fillStyle = e.sig === 'good' ? green : e.sig === 'mid' ? amber : accent;
+      g.font = `800 40px ${F}`;
+      g.fillText(sigChar(e.sig), W - M, ry + 2);
+    });
+
+    /* 내 조건 */
+    const condY = ty + 28 + pv.evidence.length * 66 + 28;
+    g.strokeStyle = '#c9c0ae';
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(M, condY - 34);
+    g.lineTo(W - M, condY - 34);
+    g.stroke();
+    g.textAlign = 'left';
+    g.fillStyle = muted;
+    g.font = `800 26px ${F}`;
+    g.fillText('내 조건', M, condY);
+    g.fillStyle = ink;
+    const bLabel = (PAYMENT_BUDGETS.find((b) => b.id === state.payment.budget) || {}).label || '';
+    const tLabel = (PAYMENT_TIMES.find((t) => t.id === state.payment.time) || {}).label || '';
+    const condText = `${sc.label} · 예산 ${bLabel} · 기간 ${tLabel}`;
+    fitCanvasFont(g, condText, 700, F, 30, 22, innerW - 118);
+    g.fillText(condText, M + 118, condY);
+    g.fillStyle = muted;
+    const nextLine = `다음: ${pv.next}`;
+    fitCanvasFont(g, nextLine, 600, F, 27, 20, innerW);
+    g.fillText(nextLine, M, condY + 52);
+
+    /* footer */
+    const footY = H - 116;
+    g.strokeStyle = ink;
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(M, footY - 40);
+    g.lineTo(W - M, footY - 40);
+    g.stroke();
+    g.fillStyle = muted;
+    const mv = (data.methodology && data.methodology.current && data.methodology.current.version) || '—';
+    const fine = `출처: GenRank.com (API v2 · 방법론 v${mv}) · 주간 응답 통계로 계산한 참고 판정 · 합격·취업·수수료를 보장하지 않음`;
+    fitCanvasFont(g, fine, 600, F, 23, 17, innerW);
+    g.fillText(fine, M, footY);
+    g.fillStyle = accent;
+    g.font = `700 24px ${F}`;
+    g.fillText('jinrov41-spec.github.io/ai-cert-counselor', M, footY + 40);
+    return canvas;
+  }
+
+  function saveVerdictCard() {
+    if (!currentSheetVerdict) return;
+    const c = ctx();
+    const pv = currentSheetVerdict;
+    const canvas = drawVerdictCard(c, pv);
+    const safeCert = String(state.cert ? state.cert.name : '자격증').replace(/[\\/:*?"<>|\s]+/g, '_');
+    const filename = `결제판정서_${state.data.week_label}_${safeCert}.png`;
+    const done = (blob) => {
+      if (!blob) {
+        const result = document.getElementById('sheet-result');
+        if (result) result.appendChild(h('p', { class: 'sheet-desc', text: 'PNG를 만들지 못했어요. 화면의 판정을 캡처해 주세요.' }));
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      const img = document.getElementById('sheet-preview-img');
+      const prev = document.getElementById('sheet-preview');
+      if (img && prev) { img.src = url; prev.hidden = false; }
+      lastCardFile = new File([blob], filename, { type: 'image/png' });
+      window.__lastVerdictCard = { width: canvas.width, height: canvas.height, filename, size: blob.size };
+    };
+    if (canvas.toBlob) canvas.toBlob(done, 'image/png');
+    else {
+      try {
+        const dataUrl = canvas.toDataURL('image/png');
+        const bin = atob(dataUrl.split(',')[1]);
+        const arr = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i += 1) arr[i] = bin.charCodeAt(i);
+        done(new Blob([arr], { type: 'image/png' }));
+      } catch (_) { done(null); }
+    }
+  }
+
+  async function shareVerdictCard() {
+    const pv = currentSheetVerdict;
+    const btn = document.getElementById('sheet-share');
+    const text = pv
+      ? `학원비 결제 판정서 — ‘${state.cert.name}’ ${pv.headline} (측정 주 ${state.data.week_label} · 출처: GenRank.com)`
+      : '학원비 결제 판정서 — AI 자격증 상담소';
+    try {
+      if (lastCardFile && navigator.canShare && navigator.canShare({ files: [lastCardFile] })) {
+        await navigator.share({ files: [lastCardFile], title: '학원비 결제 판정서', text });
+        return;
+      }
+      if (navigator.share) {
+        await navigator.share({ title: '학원비 결제 판정서', text, url: APP_URL });
+        return;
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(`${text} ${APP_URL}`);
+        if (btn) {
+          btn.textContent = '링크 복사됨';
+          setTimeout(() => { btn.textContent = '공유'; }, 2000);
+        }
+        return;
+      }
+      if (btn) btn.textContent = '공유 미지원';
+    } catch (_) { /* user cancelled share — keep the button label */ }
+  }
+
+  function wireSheet() {
+    const sheet = document.getElementById('verdict-sheet');
+    const closeBtn = document.getElementById('sheet-close');
+    const pngBtn = document.getElementById('sheet-png');
+    const shareBtn = document.getElementById('sheet-share');
+    if (closeBtn) closeBtn.addEventListener('click', closeVerdictSheet);
+    if (pngBtn) pngBtn.addEventListener('click', saveVerdictCard);
+    if (shareBtn) shareBtn.addEventListener('click', shareVerdictCard);
+    if (sheet) {
+      sheet.addEventListener('close', restoreSheetFocus);
+      sheet.addEventListener('click', (e) => { if (e.target === sheet) closeVerdictSheet(); });
+    }
   }
 
   function renderCertBar() {
@@ -1553,6 +2118,12 @@
       h('summary', {}, h('span', {}, '많이 인용된 사이트 상위 8곳 보기 ', h('small', { text: `${cit.week_start || ''}` })))
     );
     const body = h('div', { class: 'more-body' });
+    const rev = responseCitationEvidence(c);
+    if (rev.total > 0) {
+      const offModels = c.models.filter((m) => rev.officialByModel.has(m.modelId)).map((m) => `${m.label} ${rev.officialByModel.get(m.modelId)}건`);
+      body.appendChild(h('p', { class: 'cit-resp-note', text: `이번 주 이 질문 답변 기준: 인용 ${rev.total}건 중 공공·공식 ${rev.official}건(${rev.share}%) · 공공·공식 인용 AI: ${offModels.length ? offModels.join(' · ') : '없음(6곳 모두 0건)'} · 나머지 ${c.models.length - offModels.length}곳 0건` }));
+    }
+    body.appendChild(h('p', { class: 'note', text: '아래 막대·사이트 목록은 카테고리 4주 집계 기준입니다.' }));
     if (cit.domains && cit.domains.length) {
       const maxResp = cit.domains[0].responses || 1;
       const list = h('div', { class: 'domain-list' });
@@ -1571,6 +2142,126 @@
     details.appendChild(body);
     sec.appendChild(details);
     return sec;
+  }
+
+  /* ------------------------------------------------------- 「데이터 검증」 접힘 */
+  function verifyRows(c) {
+    const data = state.data;
+    const sc = c.sc;
+    const slug = sc.question && sc.question.slug;
+    const active = c.models.length || 6;
+    const cert = state.cert || {};
+    const row = findConsensusRow(c, cert);
+    const fp = firstPickCounts(c);
+    const top = fp[0];
+    const topVariants = top ? fp.filter((r) => r !== top && r.count < top.count && isVariantOf(r.name, top.name)) : [];
+    const topCombined = top ? top.count + topVariants.reduce((a, r) => a + r.count, 0) : 0;
+    const rev = responseCitationEvidence(c);
+    const catEv = citationEvidence(c);
+    const gptPick = ((sc.derived && sc.derived.first_picks) || []).find((p) => p.model_id === 'openai/gpt-6-luna');
+    const gptFirst = gptPick && gptPick.first ? gptPick.first.name : '—';
+    const series = weeklySeriesFor(c, cert);
+    const cur = series.length ? series[series.length - 1] : null;
+    const mv = (data.methodology && data.methodology.current && data.methodology.current.version) || '—';
+    const prov = data.provenance || {};
+    const reqs = prov.requests || [];
+    const etags = reqs.filter((r) => r && r.etag).length;
+    return [
+      {
+        k: `측정 주 ${data.week_label} (${data.week_start}) · 방법론 v${mv}`,
+        v: `${data.week_start} · v${mv}`,
+        src: 'GET /runs?weeks=4 · GET /methodology · runs[0].week_start · current.version',
+      },
+      {
+        k: '① ChatGPT 1순위',
+        v: gptFirst,
+        src: `GET /questions/${slug}/results · responses[openai/gpt-6-luna].entities[rank=1].name`,
+      },
+      {
+        k: '① 1순위 합의',
+        v: top ? `${top.name} ${top.count}/${active}${topCombined > top.count ? ` (합쳐 ${topCombined})` : ''}` : '—',
+        src: `GET /questions/${slug}/results · responses[].entities[rank=1].name 집계`,
+      },
+      {
+        k: `② ${cert.name || '—'} 4주 언급`,
+        v: row ? `${row.mentioning}/${active}곳 · ${row.total}회` : '집계 없음',
+        src: `GET /questions/${slug}/results · cells_4w (활성 ${active}모델)`,
+      },
+      {
+        k: '③ 9주 추이 이번 주',
+        v: cur ? `${cur.share}% · ${cur.rank}위` : '이번 주 밖',
+        src: `GET /questions/${slug}/history?weeks=9 · derived.weekly[-1].ranking`,
+      },
+      {
+        k: '② 이번 주 답변 인용',
+        v: `${rev.total}건 중 공공·공식 ${rev.official}건(${rev.share}%)`,
+        src: `GET /questions/${slug}/results · responses[].citations[].type`,
+      },
+      {
+        k: '⑥ 카테고리 4주 인용',
+        v: catEv ? `${catEv.total}건 중 공공·공식 ${catEv.official}건(${catEv.share}%)` : '집계 없음',
+        src: `GET /categories/${sc.category_key}/citations · types[].by_model[].responses`,
+      },
+      {
+        k: `원본 응답 ${prov.response_count || reqs.length || 25}개 · SHA-256·ETag`,
+        v: `${reqs.length}개 파일 일치`,
+        src: `GET 25 endpoints · provenance.requests[] · data/raw/${data.week_start}/`,
+      },
+    ];
+  }
+  function renderSectionVerify(c) {
+    const data = state.data;
+    const prov = data.provenance || {};
+    const ver = window.__GENRANK_VERIFICATION__ || null;
+    const week = data.week_start || '';
+    const mv = (data.methodology && data.methodology.current && data.methodology.current.version) || '—';
+    const passed = ver ? ver.passed : null;
+    const totalChk = ver ? ver.total : null;
+    const summaryText = `데이터 검증 — ${ver ? `자동 검사 ${passed}/${totalChk} 통과` : '화면 숫자 ↔ API 원본 대조표'}`;
+    const det = h('details', { class: 'verify more', id: 'verify' },
+      h('summary', {}, h('span', {}, summaryText))
+    );
+    const body = h('div', { class: 'more-body verify-body' });
+    const sha = ver && ver.snapshot_sha256 ? `${ver.snapshot_sha256.slice(0, 16)}…` : '—';
+    const bytes = ver && ver.snapshot_bytes ? `${Number(ver.snapshot_bytes).toLocaleString('en-US')}B` : '—';
+    body.appendChild(h('p', { class: 'verify-lead',
+      text: `화면 숫자 ↔ API 원본 대조표 (측정 주 ${data.week_label} · ${week}) — 스냅샷 data/week-latest.json · sha256 ${sha} · ${bytes} · 원본 응답 ${prov.response_count || 25}개(data/raw/${week}/) · 자동 검사 ${ver ? `${passed}/${totalChk}` : '—'} 통과 (data/verification.txt)`,
+    }));
+    const runRow = (data.runs || []).find((r) => r.week_start === week && r.status === 'completed');
+    let firstMeasured = '—';
+    for (const sc of data.scenarios || []) {
+      for (const r of sc.responses || []) {
+        if (r && r.measured_at) { firstMeasured = fmtKst(r.measured_at); break; }
+      }
+      if (firstMeasured !== '—') break;
+    }
+    body.appendChild(h('ol', { class: 'verify-chain' },
+      h('li', { text: `① GitHub Actions(refresh.yml)가 매주 월 09:00 KST·workflow_dispatch로 25회 GET → data/raw/${week}/에 응답 원문 저장(키 제외, ETag·SHA-256)` }),
+      h('li', { text: `② /runs: week_start ${week} · status completed${runRow && runRow.id ? ` · run ${runRow.id}` : ''}${runRow && runRow.completed_at ? ` · completed ${String(runRow.completed_at).replace(/\.\d+/, '').replace('+00:00', 'Z')}` : ''}` }),
+      h('li', { text: `③ 원본 응답 week_start ${week} · measured_at ${firstMeasured}` }),
+      h('li', { text: `④ 스냅샷 week_start ${week} · derived.weekly 마지막 주 ${week}` }),
+      h('li', { text: `⑤ 화면 상단 띠 “측정 주 ${data.week_label} (${week})” · 방법론 v${mv}` })
+    ));
+    const rows = verifyRows(c);
+    body.appendChild(h('div', { class: 'verify-table' },
+      rows.map((r) => h('div', { class: 'verify-row' },
+        h('span', { class: 'verify-k', text: r.k }),
+        h('span', { class: 'verify-v', text: r.v }),
+        h('span', { class: 'verify-src', text: r.src })
+      ))
+    ));
+    const links = [
+      ['스냅샷 JSON', `${APP_URL}data/week-latest.json`],
+      ['검증 보고서 verification.txt', `${APP_URL}data/verification.txt`],
+      [`원본 응답 data/raw/${week}/`, `${REPO_URL}/tree/main/data/raw/${week}`],
+      ['검증 스크립트 verify_snapshot.py', `${REPO_URL}/blob/main/scripts/verify_snapshot.py`],
+      ['Actions 실행 기록', `${REPO_URL}/actions`],
+    ];
+    body.appendChild(h('div', { class: 'verify-links' },
+      links.map(([label, href]) => h('a', { href, target: '_blank', rel: 'noopener noreferrer', text: label }))
+    ));
+    det.appendChild(body);
+    return det;
   }
 
   /* -------------------------------------------------------- bookmark panel */
@@ -1763,6 +2454,7 @@
     }
   });
 
+  wireSheet();
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();

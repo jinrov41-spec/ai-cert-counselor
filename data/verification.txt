@@ -1,0 +1,71 @@
+AI 자격증 상담소 — 스냅샷 검증 보고서  (verify_snapshot.py 2.0 · 2026-12-21 11:50 KST)
+대상: data/week-latest.json · sha256 f0d2fb67690a7ceebd4ceb9cd0159677a73a7746f9c47ce54a81aa2d3f10a0a0 · 481,719 bytes
+측정 주 2026-52 (2026-12-20) · 방법론 v7.2 · run 28667522-4104-43ce-851a-42b1b7158589
+원본 응답: data/raw/2026-12-20 — 25개 파일 · provenance ETag·SHA-256 기록
+RESULT: 136/136 checks passed
+
+[그룹별]
+  A. 파일·신원           15/15
+  B. 원본↔스냅샷          42/42
+  C. 스냅샷 내부          39/39
+  D. 화면 숫자↔원본        24/24
+  E. 무료후보·판정입력       16/16
+
+[화면 숫자 대조]  — 원본 API 응답에서 다시 계산해 화면 숫자와 비교
+  office   D1  ① ChatGPT 1순위              = 컴퓨터활용능력 1급                                     ← GET /questions/learning-best-general/results · responses[openai/gpt-6-luna].entities[rank=1].name  OK
+  office   D2  ① 1순위 합의                   = 컴퓨터활용능력 1급 4/6 (합쳐 6)                          ← GET /questions/learning-best-general/results · responses[].entities[rank=1].name 집계  OK
+  office   D3  ② 컴퓨터활용능력 1급 4주 언급         = 5/6곳 · 14회                                     ← GET /questions/learning-best-general/results · cells_4w (활성 6모델)  OK
+  office   D4  ③ 9주 추이 이번 주               = 67% · 4/6곳 · 4위                                ← GET /questions/learning-best-general/history?weeks=9 · derived.weekly[-1].ranking  OK
+  office   D5  ② 이번 주 답변 인용               = 23건 중 공공·공식 3건(13%)                            ← GET /questions/learning-best-general/results · responses[].citations[].type  OK
+  office   D6  ⑥ 카테고리 4주 인용               = 37건 중 공공·공식 6건(16%)                            ← GET /categories/activities-learning/citations · types[].by_model[].responses  OK
+  coding   D1  ① ChatGPT 1순위              = Python                                         ← GET /questions/learning-choose-general/results · responses[openai/gpt-6-luna].entities[rank=1].name  OK
+  coding   D2  ① 1순위 합의                   = Python 6/6 (합쳐 6)                              ← GET /questions/learning-choose-general/results · responses[].entities[rank=1].name 집계  OK
+  coding   D3  ② Python 4주 언급             = 6/6곳 · 24회                                     ← GET /questions/learning-choose-general/results · cells_4w (활성 6모델)  OK
+  coding   D4  ③ 9주 추이 이번 주               = 100% · 6/6곳 · 1위                               ← GET /questions/learning-choose-general/history?weeks=9 · derived.weekly[-1].ranking  OK
+  coding   D5  ② 이번 주 답변 인용               = 18건 중 공공·공식 1건(6%)                             ← GET /questions/learning-choose-general/results · responses[].citations[].type  OK
+  coding   D6  ⑥ 카테고리 4주 인용               = 37건 중 공공·공식 6건(16%)                            ← GET /categories/activities-learning/citations · types[].by_model[].responses  OK
+  senior   D1  ① ChatGPT 1순위              = 지게차운전기능사                                       ← GET /questions/learning-best-general-2/results · responses[openai/gpt-6-luna].entities[rank=1].name  OK
+  senior   D2  ① 1순위 합의                   = 지게차운전기능사 2/6 (합쳐 2)                            ← GET /questions/learning-best-general-2/results · responses[].entities[rank=1].name 집계  OK
+  senior   D3  ② 지게차운전기능사 4주 언급           = 6/6곳 · 22회                                     ← GET /questions/learning-best-general-2/results · cells_4w (활성 6모델)  OK
+  senior   D4  ③ 9주 추이 이번 주               = 100% · 6/6곳 · 2위                               ← GET /questions/learning-best-general-2/history?weeks=9 · derived.weekly[-1].ranking  OK
+  senior   D5  ② 이번 주 답변 인용               = 36건 중 공공·공식 6건(17%)                            ← GET /questions/learning-best-general-2/results · responses[].citations[].type  OK
+  senior   D6  ⑥ 카테고리 4주 인용               = 37건 중 공공·공식 6건(16%)                            ← GET /categories/activities-learning/citations · types[].by_model[].responses  OK
+  academy  D1  ① ChatGPT 1순위              = 해커스자격증                                         ← GET /questions/education-best-general-3/results · responses[openai/gpt-6-luna].entities[rank=1].name  OK
+  academy  D2  ① 1순위 합의                   = 에듀윌 2/6 (합쳐 2)                                 ← GET /questions/education-best-general-3/results · responses[].entities[rank=1].name 집계  OK
+  academy  D3  ② 에듀윌 4주 언급                = 6/6곳 · 18회                                     ← GET /questions/education-best-general-3/results · cells_4w (활성 6모델)  OK
+  academy  D4  ③ 9주 추이 이번 주               = 100% · 6/6곳 · 1위                               ← GET /questions/education-best-general-3/history?weeks=9 · derived.weekly[-1].ranking  OK
+  academy  D5  ② 이번 주 답변 인용               = 23건 중 공공·공식 0건(0%)                             ← GET /questions/education-best-general-3/results · responses[].citations[].type  OK
+  academy  D6  ⑥ 카테고리 4주 인용               = 73건 중 공공·공식 6건(8%)                             ← GET /categories/services-education-certification/citations · types[].by_model[].responses  OK
+
+[원본 응답 파일]  — data/raw/2026-12-20/
+  01  01_models.json  GET /models?language=ko  HTTP 200  sha256 0ec1b1fb5e55e5c3…  4258B  ETag "lwRJ0Ka1pl2gztGoQqmS6qh7"
+  02  02_methodology.json  GET /methodology?language=ko  HTTP 200  sha256 430d941518f28c14…  16712B  ETag "QNTPt6e3WYtGL4CGMWyaJ59V"
+  03  03_runs__weeks-4.json  GET /runs?language=ko&weeks=4  HTTP 200  sha256 45b3273b9645fb9d…  1625B  ETag "rvvxNEz74WOQCQ5sAly0Q5WZ"
+  04  04_categories__q-학습.json  GET /categories?language=ko&q=%ED%95%99%EC%8A%B5  HTTP 200  sha256 5d41ea32b69215c5…  4911B  ETag "9Oaha-haix2xw98PXsZp4dKQ"
+  05  05_categories__activities-learning__questions__limit-200.json  GET /categories/activities-learning/questions?language=ko&limit=200  HTTP 200  sha256 a8e90ce0ef8c0e4e…  4459B  ETag "3jQAg_8H8eqHG95ddgVc3EBr"
+  06  06_categories__q-자격증.json  GET /categories?language=ko&q=%EC%9E%90%EA%B2%A9%EC%A6%9D  HTTP 200  sha256 79baaaa57d2123ba…  1978B  ETag "rWouKJy9mx_anySPDvE8h73O"
+  07  07_categories__services-education-certification__questions__limit-200.json  GET /categories/services-education-certification/questions?language=ko&limit=200  HTTP 200  sha256 1dc3525635dbf568…  4192B  ETag "1p_AR9OtkUZUQq5kEB8cOHaL"
+  08  08_categories__activities-learning.json  GET /categories/activities-learning?language=ko  HTTP 200  sha256 c16288716db96b53…  984B  ETag "25z5oDX6aSykdR7239Ae96wX"
+  09  09_categories__activities-learning__rankings__limit-30.json  GET /categories/activities-learning/rankings?language=ko&limit=30  HTTP 200  sha256 16ccb091f3a709aa…  4829B  ETag "7iyaYL8vdpmmgEHlqV85YpwO"
+  10  10_categories__activities-learning__matrix__limit-15.json  GET /categories/activities-learning/matrix?language=ko&limit=15  HTTP 200  sha256 00c223229685c3cc…  9426B  ETag "jsr6-DRR5FMTIsjMA2duYPwU"
+  11  11_categories__activities-learning__graph.json  GET /categories/activities-learning/graph?language=ko  HTTP 200  sha256 b1a9e4ea6aebf409…  77973B  ETag "otVcCUC6s2egUVAY7jJ8pGVO"
+  12  12_categories__activities-learning__citations__limit-15__urls-2.json  GET /categories/activities-learning/citations?language=ko&limit=15&urls=2  HTTP 200  sha256 a0ca38515c61ccc9…  18179B  ETag "va0-XtdI_Ob0YIY4enY60eBO"
+  13  13_categories__services-education-certification.json  GET /categories/services-education-certification?language=ko  HTTP 200  sha256 bbfced73162a33af…  1100B  ETag "jXAlDAd8k9zOFwH_kGPQAUMv"
+  14  14_categories__services-education-certification__rankings__limit-30.json  GET /categories/services-education-certification/rankings?language=ko&limit=30  HTTP 200  sha256 77bda00a89c24abd…  4953B  ETag "5r4ZmTm221jV19JCghzgUvwz"
+  15  15_categories__services-education-certification__matrix__limit-15.json  GET /categories/services-education-certification/matrix?language=ko&limit=15  HTTP 200  sha256 0e3653740b161b3a…  9453B  ETag "rwGFe3mBrfDRsqCGjCMBZlOQ"
+  16  16_categories__services-education-certification__graph.json  GET /categories/services-education-certification/graph?language=ko  HTTP 200  sha256 85cfb23e07d17487…  46681B  ETag "QSBny0AqUbt_pqAhfyzqfQHH"
+  17  17_categories__services-education-certification__citations__limit-15__urls-2.json  GET /categories/services-education-certification/citations?language=ko&limit=15&urls=2  HTTP 200  sha256 d6a1a574e50f1cf4…  18662B  ETag "8GoyvRpwwTlTIVvlqaV5-22s"
+  18  18_questions__learning-best-general__results.json  GET /questions/learning-best-general/results?language=ko  HTTP 200  sha256 510a49643012d6b8…  109403B  ETag "CRX2QcDvY5bYVRMP1fLs3Xul"
+  19  19_questions__learning-best-general__history__weeks-9.json  GET /questions/learning-best-general/history?language=ko&weeks=9  HTTP 200  sha256 1400186784011ea6…  96428B  ETag "yt6p7OtcvyYL9hKk9Lt96bka"
+  20  20_questions__learning-choose-general__results.json  GET /questions/learning-choose-general/results?language=ko  HTTP 200  sha256 04def0c64c2dfb65…  48358B  ETag "Grg7dBDwCWJ2Cooq0OYX4TEg"
+  21  21_questions__learning-choose-general__history__weeks-9.json  GET /questions/learning-choose-general/history?language=ko&weeks=9  HTTP 200  sha256 f744ceb379147d60…  96302B  ETag "9UcmwiJ1K1a7-kuVtQvEXCsv"
+  22  22_questions__learning-best-general-2__results.json  GET /questions/learning-best-general-2/results?language=ko  HTTP 200  sha256 3e777052f2a69d3c…  117891B  ETag "gaysz4WeN1RvCvKbYqeGNJpK"
+  23  23_questions__learning-best-general-2__history__weeks-9.json  GET /questions/learning-best-general-2/history?language=ko&weeks=9  HTTP 200  sha256 9ba45a35fcde8ced…  96142B  ETag "qDRWtKpoAju-tiSODFwrdBG-"
+  24  24_questions__education-best-general-3__results.json  GET /questions/education-best-general-3/results?language=ko  HTTP 200  sha256 b5cd61226903140f…  153087B  ETag "CY4K3NCVrm_Z3v9Dwn2f6WVa"
+  25  25_questions__education-best-general-3__history__weeks-9.json  GET /questions/education-best-general-3/history?language=ko&weeks=9  HTTP 200  sha256 6a3b69b2f8c15778…  96929B  ETag "8Fz1CXkt6s7qTseIFky-khmT"
+
+[판정 입력 재계산 · 기본 자격증]
+  office   컴퓨터활용능력 1급  A=2 (합의) · B=weak (이번 주 답변 인용 3/23 = 13%) · T=1 (mid)
+  coding   Python  A=2 (합의) · B=weak (이번 주 답변 인용 1/18 = 6%) · T=2 (good)
+  senior   지게차운전기능사  A=1 (합의) · B=weak (이번 주 답변 인용 6/36 = 17%) · T=2 (good)
+  academy  에듀윌  A=1 (합의) · B=weak (이번 주 답변 인용 0/23 = 0%) · T=2 (good)
