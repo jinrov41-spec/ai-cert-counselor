@@ -1,7 +1,8 @@
 /* ==========================================================================
    AI 자격증 상담소 — app.js
    Reads data/week-latest.json (GenRank.com API v2 weekly snapshot) and renders
-   an editorial comparison report. No server, no login, no analytics.
+   an editorial comparison report. No server, no login, no analytics, no extra
+   API calls — the ‘결제 전 3신호’ verdict card is computed from the snapshot.
    ========================================================================== */
 (() => {
   'use strict';
@@ -74,8 +75,119 @@
   function escapeHtml(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
+
+  /* ------------------------------------------------- answer markdown render */
+  function cleanUrl(raw) {
+    try {
+      const url = new URL(raw);
+      for (const key of [...url.searchParams.keys()]) {
+        if (/^utm_/i.test(key) || /^(gclid|fbclid|yclid)$/i.test(key)) url.searchParams.delete(key);
+      }
+      url.hash = '';
+      return url.toString();
+    } catch (_) {
+      return raw;
+    }
+  }
+  function renderInlineMd(text) {
+    let out = escapeHtml(text);
+    out = out.replace(/\[([^\]\n]{1,160})\]\((https?:\/\/[^\s)]+)\)/g, (m, label, href) => {
+      const clean = escapeHtml(cleanUrl(href.replace(/&amp;/g, '&')));
+      return `<a href="${clean}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+    });
+    out = out.replace(/\*\*([^*\n]{1,200})\*\*/g, '<strong>$1</strong>');
+    return out;
+  }
   function formatAnswer(text) {
-    return escapeHtml(text).replace(/\*\*([^*\n]{1,120})\*\*/g, '<strong>$1</strong>');
+    const raw = String(text == null ? '' : text).replace(/\r\n?/g, '\n').trim();
+    if (!raw) return '';
+    try {
+      const lines = raw.split('\n');
+      const html = [];
+      let list = null; // { tag: 'ul' | 'ol', items: [] }
+      let para = [];
+      let table = null; // rows of cells
+      const flushPara = () => { if (para.length) { html.push(`<p>${para.join('<br>')}</p>`); para = []; } };
+      const flushList = () => {
+        if (list) {
+          const cls = list.tag === 'ul' ? 'ans-ul' : 'ans-ol';
+          html.push(`<${list.tag} class="${cls}">${list.items.map((it) => `<li>${it}</li>`).join('')}</${list.tag}>`);
+          list = null;
+        }
+      };
+      const flushTable = () => {
+        if (!table || !table.length) { table = null; return; }
+        const rows = table.filter((cells) => !cells.every((c) => /^:?-{2,}:?$/.test(c.trim())));
+        if (rows.length) {
+          const head = rows[0];
+          const body = rows.slice(1);
+          const ths = head.map((c) => `<th>${renderInlineMd(c)}</th>`).join('');
+          const trs = body.map((r) => `<tr>${r.map((c) => `<td>${renderInlineMd(c)}</td>`).join('')}</tr>`).join('');
+          html.push(`<div class="ans-table-wrap"><table class="ans-table"><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div>`);
+        }
+        table = null;
+      };
+      const flushAll = () => { flushPara(); flushList(); flushTable(); };
+
+      for (const rawLine of lines) {
+        const trimmed = rawLine.trim();
+        if (!trimmed) { flushAll(); continue; }
+
+        if (/^\|.*\|$/.test(trimmed)) {
+          flushPara(); flushList();
+          if (!table) table = [];
+          table.push(trimmed.slice(1, -1).split('|').map((c) => c.trim()));
+          continue;
+        }
+        if (table) flushTable();
+
+        const heading = trimmed.match(/^#{1,4}\s+(.+)$/);
+        if (heading) { flushAll(); html.push(`<h5 class="ans-h">${renderInlineMd(heading[1])}</h5>`); continue; }
+
+        const bullet = trimmed.match(/^[-*•]\s+(.+)$/);
+        if (bullet) {
+          flushPara(); flushTable();
+          if (!list || list.tag !== 'ul') { flushList(); list = { tag: 'ul', items: [] }; }
+          list.items.push(renderInlineMd(bullet[1]));
+          continue;
+        }
+        const ordered = trimmed.match(/^\d+[.)]\s+(.+)$/);
+        if (ordered) {
+          flushPara(); flushTable();
+          if (!list || list.tag !== 'ol') { flushList(); list = { tag: 'ol', items: [] }; }
+          list.items.push(renderInlineMd(ordered[1]));
+          continue;
+        }
+        if (/^\[\d+\]\s+/.test(trimmed)) {
+          flushAll();
+          html.push(`<p class="ans-ref">${renderInlineMd(trimmed)}</p>`);
+          continue;
+        }
+        flushList(); flushTable();
+        para.push(renderInlineMd(trimmed));
+      }
+      flushAll();
+      return html.join('');
+    } catch (_) {
+      return escapeHtml(raw).replace(/\n/g, '<br>');
+    }
+  }
+
+  function fmtKst(iso) {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso).replace('T', ' ').slice(0, 16);
+    try {
+      const parts = new Intl.DateTimeFormat('ko-KR', {
+        timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', hour12: false,
+      }).formatToParts(d);
+      const get = (t) => (parts.find((p) => p.type === t) || {}).value || '';
+      const hh = get('hour') === '24' ? '00' : get('hour');
+      return `${get('year')}-${get('month')}-${get('day')} ${hh}:${get('minute')} KST`;
+    } catch (_) {
+      return String(iso).replace('T', ' ').slice(0, 16);
+    }
   }
   function fmtDate(iso) {
     if (!iso) return '';
@@ -93,19 +205,40 @@
   }
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
   function josa(word, kind) {
-    const s = String(word || '').trim();
+    let s = String(word || '').trim();
+    // judge by the last letter before closing brackets/quotes
+    while (s && /[)\]}>'"’”」』】]/.test(s.slice(-1))) s = s.slice(0, -1);
     const last = s.slice(-1);
     const code = last.charCodeAt(0);
     let hasBatchim = false;
     if (code >= 0xac00 && code <= 0xd7a3) hasBatchim = ((code - 0xac00) % 28) !== 0;
-    else if (/[0-9]/.test(last)) hasBatchim = { '0': true, '1': true, '2': false, '3': true, '4': false, '5': false, '6': true, '7': true, '8': true, '9': true }[last];
-    else if (/[a-z]/i.test(last)) hasBatchim = !'aeiouwy'.includes(last.toLowerCase());
+    else if (/[0-9]/.test(last)) hasBatchim = { '0': true, '1': true, '2': false, '3': true, '4': false, '5': false, '6': true, '7': true, '8': true, '9': false }[last];
+    // Latin letters: only L(엘)·M(엠)·N(엔)·R(아르) end with a final consonant in Korean reading
+    else if (/[a-z]/i.test(last)) hasBatchim = 'lmnr'.includes(last.toLowerCase());
     else if (code >= 0x3131 && code <= 0x318e) hasBatchim = true;
     if (kind === 'eul') return hasBatchim ? '을' : '를';
     if (kind === 'i') return hasBatchim ? '이' : '가';
     if (kind === 'eun') return hasBatchim ? '은' : '는';
     if (kind === 'wa') return hasBatchim ? '과' : '와';
     return '';
+  }
+  /* 같은 자격증을 AI마다 다르게 쓴 표기(예: ‘컴퓨터활용능력 1급’ vs ‘컴퓨터활용능력 자격증’) 묶기 */
+  function familyKey(name) {
+    const s = String(name || '').trim();
+    const m = s.match(/^(.+?)\s+자격증$/);
+    if (m) return { base: m[1].trim(), generic: true };
+    return { base: s, generic: false };
+  }
+  function isVariantOf(a, b) {
+    const x = String(a || '').trim();
+    const y = String(b || '').trim();
+    if (!x || !y || x === y) return false;
+    const A = familyKey(x);
+    const B = familyKey(y);
+    if (A.base === B.base) return true;
+    if (A.generic && (B.base === A.base || B.base.startsWith(A.base + ' '))) return true;
+    if (B.generic && (A.base === B.base || A.base.startsWith(B.base + ' '))) return true;
+    return false;
   }
 
   /* --------------------------------------------------------------- bookmarks */
@@ -169,18 +302,20 @@
   function modelInfo(modelId, apiName) {
     const id = String(modelId || '');
     let label = null;
+    let short = null;
     let color = '#57534e';
-    if (/bing|copilot/i.test(id)) { label = 'Copilot'; color = '#6b7280'; }
-    else if (/google-ai-mode/i.test(id)) { label = 'Google AI Mode'; color = '#6b7280'; }
-    else if (/naver-ai-overview/i.test(id)) { label = '네이버 AI 브리핑'; color = '#2e9e4f'; }
-    else if (/naver-ai-mode/i.test(id)) { label = '네이버 AI탭'; color = '#8e6bb0'; }
-    else if (/claude|anthropic/i.test(id)) { label = 'Claude'; color = '#c9643b'; }
-    else if (/gemini/i.test(id)) { label = 'Gemini'; color = '#5b5fbf'; }
-    else if (/google-ai-overview/i.test(id)) { label = '구글 AI 개요'; color = '#c79a1e'; }
-    else if (/openai|gpt/i.test(id)) { label = 'ChatGPT'; color = '#2a6f97'; }
+    if (/bing|copilot/i.test(id)) { label = 'Copilot'; short = 'Copilot'; color = '#6b7280'; }
+    else if (/google-ai-mode/i.test(id)) { label = 'Google AI Mode'; short = 'Google AI'; color = '#6b7280'; }
+    else if (/naver-ai-overview/i.test(id)) { label = '네이버 AI 브리핑'; short = '네이버 브리핑'; color = '#2e9e4f'; }
+    else if (/naver-ai-mode/i.test(id)) { label = '네이버 AI탭'; short = '네이버 AI탭'; color = '#8e6bb0'; }
+    else if (/claude|anthropic/i.test(id)) { label = 'Claude'; short = 'Claude'; color = '#c9643b'; }
+    else if (/gemini/i.test(id)) { label = 'Gemini'; short = 'Gemini'; color = '#5b5fbf'; }
+    else if (/google-ai-overview/i.test(id)) { label = '구글 AI 개요'; short = '구글 AI'; color = '#c79a1e'; }
+    else if (/openai|gpt/i.test(id)) { label = 'ChatGPT'; short = '챗GPT'; color = '#2a6f97'; }
     return {
       modelId: id,
       label: label || apiName || id,
+      short: short || label || apiName || id,
       apiName: apiName || '',
       color,
     };
@@ -222,9 +357,10 @@
       const e = (sc.entities || [])[ei];
       if (!e) continue;
       let row = per.get(ei);
-      if (!row) { row = { id: e.id, name: e.name, byModel: {}, total: 0, mentioning: 0 }; per.set(ei, row); }
+      if (!row) { row = { id: e.id, name: e.name, byModel: {}, total: 0, trials: 0, mentioning: 0 }; per.set(ei, row); }
       row.byModel[modelId] = { mentions, trials, meanRank };
       row.total += mentions;
+      row.trials += trials;
       if (mentions > 0) row.mentioning += 1;
     }
     const consensus = [...per.values()].sort(
@@ -261,10 +397,49 @@
     updateHash();
     renderCertBar();
     updateCertSelection();
+    renderVerdict();
+  }
+
+  /* --------------------------------------- headline 1순위 (= defaultCertFor) */
+  function firstPickCounts(ctxObj) {
+    const picks = (ctxObj.sc.derived && ctxObj.sc.derived.first_picks) || [];
+    const rows = [];
+    const byName = new Map();
+    for (const p of picks) {
+      const name = p && p.first && p.first.name;
+      if (!name) continue;
+      let row = byName.get(name);
+      if (!row) {
+        row = { name, id: (p.first && p.first.id) || '', count: 0, models: [], order: rows.length };
+        byName.set(name, row);
+        rows.push(row);
+      }
+      row.count += 1;
+      row.models.push(p.model_id);
+      if (!row.id && p.first && p.first.id) row.id = p.first.id;
+    }
+    const consByName = new Map(ctxObj.consensus.map((r) => [r.name, r]));
+    const lastWeekly = ctxObj.weekly.length ? ctxObj.weekly[ctxObj.weekly.length - 1] : null;
+    const weekByName = new Map();
+    if (lastWeekly) for (const r of lastWeekly.ranking || []) weekByName.set(r.name, r);
+    for (const row of rows) {
+      const cr = consByName.get(row.name);
+      const wr = weekByName.get(row.name);
+      row.mentioning = cr ? cr.mentioning : 0;
+      row.total = cr ? cr.total : 0;
+      row.weekRank = wr ? wr.rank : 999;
+      if (!row.id && cr) row.id = cr.id;
+    }
+    rows.sort((a, b) =>
+      b.count - a.count || b.mentioning - a.mentioning || b.total - a.total || a.weekRank - b.weekRank || a.order - b.order
+    );
+    return rows;
   }
   function defaultCertFor(ctxObj) {
-    const top = ctxObj.consensus.find((r) => r.mentioning > 0) || ctxObj.consensus[0];
-    if (top) return { id: top.id, name: top.name };
+    const top = firstPickCounts(ctxObj)[0];
+    if (top) return { id: top.id || '', name: top.name };
+    const fallback = ctxObj.consensus.find((r) => r.mentioning > 0) || ctxObj.consensus[0];
+    if (fallback) return { id: fallback.id, name: fallback.name };
     const pick = ctxObj.sc.responses && ctxObj.sc.responses.find((r) => r.entities && r.entities.length);
     if (pick) return { id: pick.entities[0].id || '', name: pick.entities[0].name };
     return null;
@@ -279,11 +454,11 @@
     setText('issue-week', issue);
     setText('footer-attrib', `${issue} · 방법론 v${(data.methodology && data.methodology.current && data.methodology.current.version) || '—'}`);
     setText('fact-week', `${label} (${week})`);
-    const models = masterModels();
-    setText('fact-models', 'ChatGPT · 네이버 AI(2) · Claude · Gemini · 구글 AI');
+    const modelNames = masterModels().map((m) => modelMeta(m.model_id).label).filter(Boolean);
+    if (modelNames.length) setText('fact-models', modelNames.join(' · '));
     const mv = (data.methodology && data.methodology.current && data.methodology.current.version) || '—';
     setText('fact-source', `GenRank.com API v2 · 방법론 v${mv}`);
-    document.title = `AI 자격증 상담소 — 측정 주 ${label} (${week}) · 출처: GenRank.com`;
+    document.title = `AI 자격증 상담소 — 학원비 내기 전에 AI 6곳에 먼저 물어봤다 (측정 주 ${label} · 출처: GenRank.com)`;
     setText('footer-fine',
       `측정 주 ${label} (${week}) 측정 · 방법론 v${mv} · 서버·로그인·개인정보 수집 없음. 모든 데이터는 브라우저가 정적 JSON 파일 하나를 읽어 표시합니다. 질문 하나의 응답 수는 적을 수 있어 흐름 참고용이며, 판단은 카테고리 순위표와 함께 보세요.`
     );
@@ -291,6 +466,15 @@
   function setText(id, text) {
     const el = document.getElementById(id);
     if (el) el.textContent = text;
+  }
+
+  /* -------------------------------------------------------- sticky bar metric */
+  function barHeight() {
+    const bar = document.querySelector('.issue-bar');
+    return bar ? Math.round(bar.getBoundingClientRect().height) : 40;
+  }
+  function syncBarHeight() {
+    document.documentElement.style.setProperty('--bar-h', `${barHeight()}px`);
   }
 
   /* ------------------------------------------------------------ scenario cards */
@@ -301,16 +485,15 @@
     extGrid.textContent = '';
     for (const sc of state.data.scenarios) {
       const preview = [];
-      const picks = (sc.derived && sc.derived.first_picks) || [];
+      const picks = ((sc.derived && sc.derived.first_picks) || []).filter((p) => p.first && p.first.name);
       for (const p of picks.slice(0, 3)) {
-        if (p.first && p.first.name) {
-          preview.push(h('span', { class: 'sc-pick' },
-            h('b', { text: '1순위' }),
-            h('span', { class: 'sc-ai', text: modelMeta(p.model_id).label }),
-            h('span', { text: p.first.name })
-          ));
-        }
+        preview.push(h('span', { class: 'sc-pick' },
+          h('b', { text: '1순위' }),
+          h('span', { class: 'sc-ai', text: modelMeta(p.model_id).label }),
+          h('span', { text: p.first.name })
+        ));
       }
+      const more = picks.length > 1 ? h('span', { class: 'sc-more', text: `외 ${picks.length - 1}곳` }) : null;
       const active = sc.id === state.scenarioId;
       const card = h('button', {
         type: 'button',
@@ -324,7 +507,7 @@
           h('span', { class: 'sc-eyebrow', text: sc.eyebrow || '' }),
           h('span', { class: 'sc-label', text: sc.label || sc.headline }),
           h('span', { class: 'sc-q', text: `“${(sc.question && sc.question.text) || sc.headline}”` }),
-          h('span', { class: 'sc-preview' }, preview.length ? preview : h('span', { class: 'sc-pick', text: '첫 추천 데이터 준비 중' })),
+          h('span', { class: 'sc-preview' }, preview.length ? [...preview, more] : h('span', { class: 'sc-pick', text: '첫 추천 데이터 준비 중' })),
           h('span', { class: 'sc-cta', text: active ? '보고 있는 중 ●' : '리포트 보기 →' })
         )
       );
@@ -338,10 +521,11 @@
     const c = ctx();
     state.cert = defaultCertFor(c);
     updateHash();
+    syncBarHeight();
     renderScenarioCards();
     renderReport();
     const reportEl = document.getElementById('report');
-    const y = reportEl.getBoundingClientRect().top + window.scrollY - 56;
+    const y = reportEl.getBoundingClientRect().top + window.scrollY - (barHeight() + 12);
     window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
   }
 
@@ -363,22 +547,29 @@
       return;
     }
 
-    /* --- head --- */
+    /* --- head: kicker → question → meta → 결제 전 3신호 verdict card --- */
     const head = h('header', { class: 'report-head' },
       h('p', { class: 'report-kicker', text: `${sc.number || ''} · ${sc.eyebrow || sc.label}` }),
       h('h2', { class: 'report-q', text: `“${sc.question.text}”` }),
       h('p', { class: 'report-meta' },
         h('strong', { text: weekLine }), ' · 출처: GenRank.com · ',
         `방법론 v${sc.methodology_version || '—'} · 4주 집계 창 ${(sc.cells_4w && sc.cells_4w.from_week) || '—'}~${(sc.cells_4w && sc.cells_4w.to_week) || '—'} · AI ${c.models.length}곳`
-      )
+      ),
+      h('div', { id: 'verdict-slot' })
     );
     reportEl.appendChild(head);
+    renderVerdict();
 
-    /* --- insight line --- */
+    /* --- insight line (1-2 lines, also used as the screen-reader status) --- */
     const insight = buildInsight(c);
     if (insight.length) {
       reportEl.appendChild(h('p', { class: 'report-insight' }, insight.join(' ')));
     }
+    const statusEl = document.getElementById('report-status');
+    if (statusEl) statusEl.textContent = `${sc.label} 리포트 — ${insight.join(' ')}`;
+
+    /* --- bookmark panel slot (stays hidden until something is starred) --- */
+    reportEl.appendChild(h('div', { id: 'bookmark-shell' }));
 
     /* --- cert bar --- */
     reportEl.appendChild(h('div', { class: 'cert-bar', id: 'cert-bar' }));
@@ -410,14 +601,29 @@
   function buildInsight(c) {
     const sc = c.sc;
     const out = [];
-    const picks = (sc.derived && sc.derived.first_picks) || [];
-    const firstCounts = new Map();
-    for (const p of picks) if (p.first && p.first.name) firstCounts.set(p.first.name, (firstCounts.get(p.first.name) || 0) + 1);
-    const topFirst = [...firstCounts.entries()].sort((a, b) => b[1] - a[1])[0];
-    if (topFirst) {
-      if (topFirst[1] === picks.length && picks.length > 1) out.push(`${picks.length}곳 모두 ‘${topFirst[0]}’${josa(topFirst[0], 'eul')} 1순위로 꼽았습니다.`);
-      else if (topFirst[1] >= 2) out.push(`${picks.length}곳 중 ${topFirst[1]}곳이 ‘${topFirst[0]}’${josa(topFirst[0], 'eul')} 1순위로 꼽았습니다.`);
-      else out.push(`1순위가 ${firstCounts.size}갈래로 갈렸습니다 — AI마다 첫 추천이 다릅니다.`);
+    const picks = ((sc.derived && sc.derived.first_picks) || []).filter((p) => p.first && p.first.name);
+    const ranked = firstPickCounts(c);
+    const top = ranked[0];
+    if (top) {
+      const total = picks.length;
+      if (top.count === total && total > 1) {
+        out.push(`${total}곳 모두 ‘${top.name}’${josa(top.name, 'eul')} 1순위로 꼽았습니다.`);
+      } else if (top.count >= 2) {
+        const tied = ranked.filter((r) => r !== top && r.count === top.count).map((r) => `‘${r.name}’`);
+        const variants = ranked.filter((r) => r !== top && r.count < top.count && isVariantOf(r.name, top.name));
+        let extra = '';
+        if (variants.length) {
+          const vCount = variants.reduce((a, r) => a + r.count, 0);
+          const totalWithVariants = top.count + vCount;
+          const vNames = variants.map((r) => `‘${r.name}’`).join('·');
+          extra = ` (표기만 다른 ${vNames} ${vCount}곳을 합치면 ${totalWithVariants === total ? `${total}곳 모두` : `${totalWithVariants}곳`})`;
+        } else if (tied.length) {
+          extra = ` (공동 1순위 ${tied.join('·')}도 ${top.count}곳)`;
+        }
+        out.push(`${total}곳 중 ${top.count}곳이 ‘${top.name}’${josa(top.name, 'eul')} 1순위로 꼽았습니다.${extra}`);
+      } else {
+        out.push(`1순위가 ${ranked.length}갈래로 갈렸습니다 — AI마다 첫 추천이 다릅니다.`);
+      }
     }
     const changes = ((sc.history && sc.history.derived && sc.history.derived.week_change) || []).filter((m) => m.delta !== 0 && m.mentioned_by > 0);
     const up = changes.filter((m) => m.delta > 0).sort((a, b) => b.delta - a.delta)[0];
@@ -427,14 +633,233 @@
     return out;
   }
 
+  /* ------------------------------------------------- ‘결제 전 3신호’ verdict */
+  function sigChar(sig) { return sig === 'good' ? '●' : sig === 'mid' ? '◐' : '○'; }
+  function findConsensusRow(c, cert) {
+    if (!cert) return null;
+    return c.consensus.find((r) => certMatches(r, cert)) || null;
+  }
+  function citationEvidence(c) {
+    const cit = c.category && c.category.citations;
+    if (!cit || !Array.isArray(cit.types) || !cit.types.length) return null;
+    const groupOf = (type) => GROUPS.find((g) => g.types.includes(type)) || null;
+    const perModel = new Map();
+    const groupTotals = {};
+    let total = 0;
+    let official = 0;
+    for (const t of cit.types) {
+      const g = groupOf(t.type);
+      for (const b of t.by_model || []) {
+        if (!c.activeIds.includes(b.model_id)) continue;
+        const r = b.responses || 0;
+        total += r;
+        if (g) groupTotals[g.id] = (groupTotals[g.id] || 0) + r;
+        if (g && g.id === 'official') official += r;
+        let m = perModel.get(b.model_id);
+        if (!m) { m = { total: 0, official: 0 }; perModel.set(b.model_id, m); }
+        m.total += r;
+        if (g && g.id === 'official') m.official += r;
+      }
+    }
+    if (!total) return null;
+    const per = c.models.map((m) => {
+      const d = perModel.get(m.modelId) || { total: 0, official: 0 };
+      return { label: m.label, total: d.total, share: d.total ? Math.round((d.official / d.total) * 100) : 0 };
+    }).filter((x) => x.total > 0).sort((a, b) => b.share - a.share);
+    return {
+      total, official,
+      share: Math.round((official / total) * 100),
+      groupTotals,
+      groupShare: (id) => Math.round(((groupTotals[id] || 0) / total) * 100),
+      per,
+    };
+  }
+  function weeklySeriesFor(c, cert) {
+    const weekly = c.weekly || [];
+    return weekly.map((w) => {
+      const r = (w.ranking || []).find((x) => x.name === cert.name || (cert.id && x.entity_id === cert.id));
+      if (!r || !(r.mentioned_by > 0)) return null;
+      return {
+        week: w.week_start,
+        share: Math.round((r.share || 0) * 100),
+        count: r.mentioned_by,
+        panel: w.panel_size || c.models.length,
+        rank: r.rank,
+      };
+    });
+  }
+  function buildVerdictData(c) {
+    const cert = state.cert;
+    if (!cert || !cert.name) return null;
+    const totalModels = c.models.length || 6;
+    const row = findConsensusRow(c, cert);
+    const fromWeek = (c.sc.cells_4w && c.sc.cells_4w.from_week) || '';
+    const toWeek = (c.sc.cells_4w && c.sc.cells_4w.to_week) || '';
+    const fp = firstPickCounts(c);
+    const fpRow = fp.find((r) => r.name === cert.name) || null;
+    const fpVariants = fpRow ? fp.filter((r) => r !== fpRow && isVariantOf(r.name, cert.name)) : [];
+
+    /* ① AI 합의도 — 4주 mentioning / trials */
+    let s1 = 'low';
+    let word1 = '집계 없음';
+    const nodes1 = [];
+    if (row) {
+      const m1 = row.mentioning || 0;
+      const tr = row.trials || 0;
+      const mt = row.total || 0;
+      if (m1 >= totalModels) { s1 = 'good'; word1 = '만장일치'; }
+      else if (m1 >= totalModels - 1) { s1 = 'good'; word1 = '강한 합의'; }
+      else if (m1 >= 3) { s1 = 'mid'; word1 = '엇갈림'; }
+      else { s1 = 'low'; word1 = '소수 의견'; }
+      nodes1.push(`최근 4주(${shortDate(fromWeek)}~${shortDate(toWeek)}) `);
+      if (m1 >= totalModels) nodes1.push(h('strong', { text: `${totalModels}곳 모두` }), '가 답변에 꼽았어요');
+      else nodes1.push(h('strong', { text: `${totalModels}곳 중 ${m1}곳` }), '이 답변에 꼽았어요');
+      if (tr) nodes1.push(`(${mt}/${tr}회)`);
+      nodes1.push('.');
+      if (fpRow) {
+        nodes1.push(' 이번 주 1순위로는 ', h('strong', { text: `${fpRow.count}곳` }), '.');
+        if (fpVariants.length) {
+          const vc = fpVariants.reduce((a, r) => a + r.count, 0);
+          const vNames = fpVariants.map((r) => `‘${r.name}’`).join('·');
+          nodes1.push(` 표기만 다른 ${vNames} ${vc}곳까지 합치면 `, h('strong', { text: `${fpRow.count + vc}곳` }), '.');
+        } else if (fpRow.count === fp[0].count) {
+          const tied = fp.filter((r) => r !== fpRow && r.count === fpRow.count).map((r) => `‘${r.name}’`);
+          if (tied.length) nodes1.push(` 공동 1순위 ${tied.join('·')}도 ${fpRow.count}곳.`);
+        }
+      } else if (m1 > 0) {
+        nodes1.push(' 이번 주 1순위로 꼽은 AI는 없지만 4주 답변에 함께 나왔어요.');
+      }
+    } else {
+      nodes1.push('최근 4주 답변 집계에 이 자격증이 없어요.');
+    }
+
+    /* ② 근거 출처 — 공공·공식 비율 */
+    let s2 = 'mid';
+    let word2 = '집계 없음';
+    const nodes2 = [];
+    const ev = citationEvidence(c);
+    if (ev) {
+      if (ev.share >= 50) { s2 = 'good'; word2 = '공공·공식 위주'; }
+      else if (ev.share >= 25) { s2 = 'mid'; word2 = '혼합'; }
+      else { s2 = 'low'; word2 = '블로그·포털 위주'; }
+      nodes2.push(`이 카테고리 인용 ${ev.total}건 중 공공·공식 `, h('strong', { text: `${ev.official}건(${ev.share}%)` }),
+        ` · 포털·블로그·언론 ${ev.groupShare('portal')}% · 커뮤니티·소셜 ${ev.groupShare('community')}% · 기타 ${ev.groupShare('other')}%.`);
+      if (ev.per.length) {
+        const hi = ev.per[0].share;
+        const lo = ev.per[ev.per.length - 1].share;
+        if (hi === lo) {
+          nodes2.push(` AI별로는 모두 ${hi}%로 비슷해요.`);
+        } else {
+          const hiNames = ev.per.filter((p) => p.share === hi).map((p) => p.label).join('·');
+          const loNames = ev.per.filter((p) => p.share === lo).map((p) => p.label).join('·');
+          nodes2.push(` AI별로는 ${hiNames} ${hi}%가 가장 높고 ${loNames} ${lo}%가 가장 낮아요.`);
+        }
+      }
+    } else {
+      nodes2.push('이번 주 출처 집계가 없어요.');
+    }
+
+    /* ③ 9주 추이 */
+    let s3 = 'mid';
+    let word3 = '이력 없음';
+    const nodes3 = [];
+    const weeks = c.weekly || [];
+    if (!weeks.length) {
+      nodes3.push('이 질문의 9주 이력이 아직 없어요.');
+    } else {
+      const series = weeklySeriesFor(c, cert);
+      const lastIdx = weeks.length - 1;
+      const cur = series[lastIdx];
+      const present = series.map((x, i) => (x ? i : -1)).filter((i) => i >= 0);
+      const firstIdx = present[0];
+      const first = firstIdx != null ? series[firstIdx] : null;
+      const idx3 = Math.max(0, lastIdx - 3);
+      const w3 = series[idx3];
+      const derived = (c.sc.history && c.sc.history.derived) || {};
+      const wc = (derived.week_change || []).find((m) => m.name === cert.name || (cert.id && m.entity_id === cert.id)) || null;
+      if (!cur) {
+        s3 = 'low'; word3 = '이번 주 밖';
+        nodes3.push(`이번 주 화면 자체 순위 상위 10 밖이에요. 9주 중 ${present.length}주 등장` + (first ? ` (9주 전 ${first.share}%)` : '') + '.');
+      } else {
+        const rankDelta = wc ? wc.delta : 0;
+        const delta3 = w3 ? cur.share - w3.share : 0;
+        const longDelta = first ? cur.share - first.share : 0;
+        if (cur.share >= 80 && rankDelta >= 0) { s3 = 'good'; word3 = '유지·상승'; }
+        else if (delta3 >= 10 && rankDelta >= -1) { s3 = 'good'; word3 = '유지·상승'; }
+        else if ((delta3 <= -10 || rankDelta <= -2) && longDelta < 20) { s3 = 'low'; word3 = '내림'; }
+        else if (delta3 <= -10 || rankDelta <= -2) { s3 = 'mid'; word3 = '단기 조정'; }
+        else if (longDelta >= 20 && rankDelta >= 0) { s3 = 'good'; word3 = '상승'; }
+        else { s3 = 'mid'; word3 = '정체·혼조'; }
+
+        if (cur.count >= cur.panel) nodes3.push('이번 주 ', h('strong', { text: `${cur.panel}곳 모두(${cur.share}%)` }));
+        else nodes3.push('이번 주 ', h('strong', { text: `${cur.panel}곳 중 ${cur.count}곳(${cur.share}%)` }));
+        if (wc) {
+          if (wc.delta === 0) nodes3.push(` · 화면 자체 순위 ${wc.rank}위 유지`);
+          else nodes3.push(` · 화면 자체 순위 ${wc.base_rank}→${wc.rank}위(${wc.delta > 0 ? '▲' : '▼'}${Math.abs(wc.delta)})`);
+        }
+        nodes3.push(` · 9주 중 ${present.length}주 등장`);
+        if (first && first.share !== cur.share) nodes3.push(` (9주 전 ${first.share}% → 이번 주 ${cur.share}%)`);
+        nodes3.push('.');
+      }
+    }
+
+    return {
+      s1, word1, nodes1,
+      s2, word2, nodes2,
+      s3, word3, nodes3,
+    };
+  }
+  function verdictRow(label, sig, word, nodes) {
+    return h('li', { class: 'verdict-row' },
+      h('span', { class: 'verdict-label' }, h('span', { 'aria-hidden': 'true', text: sigChar(sig) }), ` ${label}`),
+      h('span', { class: 'verdict-text' },
+        h('span', { class: `verdict-sig is-${sig}`, text: word }), ' ',
+        ...nodes
+      )
+    );
+  }
+  function renderVerdict() {
+    const slot = document.getElementById('verdict-slot');
+    if (!slot) return;
+    slot.textContent = '';
+    const cert = state.cert;
+    if (!cert || !cert.name) return;
+    const c = ctx();
+    const v = buildVerdictData(c);
+    if (!v) return;
+    const aside = h('aside', { class: 'verdict', id: 'verdict', 'aria-label': '결제 전 3신호 결론' },
+      h('p', { class: 'verdict-title' },
+        h('span', { class: 'verdict-kicker', title: '새 API 호출 없이 저장된 스냅샷 데이터만으로 계산합니다', text: '결제 전 3신호' }),
+        h('span', { class: 'verdict-cert', text: `‘${cert.name}’` }),
+        h('span', { class: 'verdict-dots', 'aria-hidden': 'true' },
+          h('span', { class: `sig-dot is-${v.s1}`, text: sigChar(v.s1) }),
+          h('span', { class: `sig-dot is-${v.s2}`, text: sigChar(v.s2) }),
+          h('span', { class: `sig-dot is-${v.s3}`, text: sigChar(v.s3) })
+        )
+      ),
+      h('ol', { class: 'verdict-list' },
+        verdictRow('① AI 합의도', v.s1, v.word1, v.nodes1),
+        verdictRow('② 근거 출처', v.s2, v.word2, v.nodes2),
+        verdictRow('③ 9주 추이', v.s3, v.word3, v.nodes3)
+      ),
+      h('p', { class: 'verdict-foot', text: '결제 전에는 응시 자격·수강료·국비지원 여부를 학원·공식 기관 안내로 확인하세요. 이 리포트는 비용·합격률을 다루지 않습니다.' })
+    );
+    slot.appendChild(aside);
+  }
+
   function renderCertBar() {
     const root = document.getElementById('cert-bar');
     if (!root) return;
     root.textContent = '';
     const c = ctx();
-    const top = c.consensus.filter((r) => r.mentioning > 0).slice(0, 8);
+    let top = c.consensus.filter((r) => r.mentioning > 0).slice(0, 8);
+    if (state.cert) {
+      const sel = c.consensus.find((r) => certMatches(r, state.cert));
+      if (sel && !top.includes(sel)) top = [sel, ...top.slice(0, 7)];
+      top = top.slice().sort((a, b) => (certMatches(b, state.cert) ? 1 : 0) - (certMatches(a, state.cert) ? 1 : 0));
+    }
     if (!top.length) return;
-    root.appendChild(h('span', { class: 'cert-bar-label', text: '자격증별로 보기 — 이름을 누르면 리포트 전체가 그 자격증을 짚어 줍니다' }));
+    root.appendChild(h('span', { class: 'cert-bar-label', text: '자격증별로 보기 — 이름을 누르면 리포트 전체가 그 자격증을 짚어 줍니다. 옆 ☆은 찜하기(이 브라우저에만 저장)' }));
     const chips = h('div', { class: 'cert-chips' });
     for (const row of top) {
       const selected = certMatches(row, state.cert);
@@ -450,7 +875,6 @@
   }
 
   function updateCertSelection() {
-    const c = ctx();
     document.querySelectorAll('#report .cons-row, #report .rank-row').forEach((row) => {
       row.classList.toggle('is-selected', certMatches({ id: row.dataset.entityId || '', name: row.dataset.entityName || '' }, state.cert));
     });
@@ -470,11 +894,12 @@
     const sec = h('section', { class: 'block', id: 's1', 'aria-labelledby': 's1-title' });
     sec.appendChild(h('div', { class: 'block-head' },
       h('span', { class: 'block-num', text: '①', 'aria-hidden': 'true' }),
-      h('h3', { class: 'block-title', id: 's1-title', text: '6곳이 첫 손으로 꼽은 것' })
+      h('h3', { class: 'block-title', id: 's1-title', text: '6곳이 가장 먼저 꼽은 자격증' })
     ));
     sec.appendChild(h('p', { class: 'block-dek', text: '같은 질문에 AI 6곳이 각각 무엇을 1순위로 답했는지, 실제 답변에 나온 순서 그대로 비교했습니다.' }));
     const grid = h('div', { class: 'picks-grid' });
     const picks = (c.sc.derived && c.sc.derived.first_picks) || [];
+    const weightTip = 'GenRank 종합 점수에 반영되는 비중입니다(6곳 합 100%).';
     for (const m of c.models) {
       const p = picks.find((x) => x.model_id === m.modelId);
       const resp = c.responsesByModel.get(m.modelId);
@@ -482,12 +907,12 @@
       card.appendChild(h('header', { class: 'pick-head' },
         h('span', { class: 'ai-dot', style: { '--mc': m.color } }),
         h('span', { class: 'ai-name', text: m.label }),
-        h('span', { class: 'ai-sub', text: `${m.name || m.apiName}${m.weight != null ? ` · 가중치 ${Math.round(m.weight * 100)}%` : ''}` })
+        h('span', { class: 'ai-sub', title: m.weight != null ? weightTip : null, text: `${m.name || m.apiName}${m.weight != null ? ` · 비중 ${Math.round(m.weight * 100)}%` : ''}` })
       ));
       if (!p || !p.first || p.status !== 'ok') {
         card.classList.add('is-empty');
         card.appendChild(h('p', { class: 'pick-empty', text: p && p.status === 'empty' ? '이 질문에 답하지 않음' : '이번 주 답변을 받지 못함' }));
-        card.appendChild(h('p', { class: 'pick-src', text: p && p.status ? `상태: ${p.status}` : '상태: missing' }));
+        card.appendChild(h('p', { class: 'pick-src', text: p && p.status === 'empty' ? '이 질문에는 답하지 않았어요.' : '이번 주 답변을 받지 못했어요.' }));
         grid.appendChild(card);
         continue;
       }
@@ -506,7 +931,7 @@
       grid.appendChild(card);
     }
     sec.appendChild(grid);
-    sec.appendChild(h('p', { class: 'note', text: '1순위는 GenRank가 정리한 각 AI의 이번 주 답변에서 자격증·언어 이름이 처음 나온 순서(entities[].rank=1)입니다. 같은 이름이라도 AI마다 표기가 조금씩 다를 수 있습니다(예: 컴퓨터활용능력 1급 vs 컴퓨터활용능력 자격증).' }));
+    sec.appendChild(h('p', { class: 'note', text: '1순위는 GenRank가 정리한 각 AI의 이번 주 답변에서 자격증·언어 이름이 처음 나온 순서입니다. 같은 이름이라도 AI마다 표기가 조금씩 다를 수 있습니다(예: 컴퓨터활용능력 1급 vs 컴퓨터활용능력 자격증).' }));
     return sec;
   }
 
@@ -524,15 +949,28 @@
       sec.appendChild(h('p', { class: 'state-desc', text: '이 질문은 집계된 자격증이 없어요.' }));
       return sec;
     }
+
+    // Legend goes ABOVE the list so the 6 coloured cells can be read immediately.
+    const legend = h('div', { class: 'cons-legend' },
+      h('span', { class: 'cons-legend-label', text: '칸 순서(왼쪽부터)' }),
+      c.models.map((m) => h('span', { class: 'cons-legend-item' },
+        h('span', { class: 'ai-dot', style: { '--mc': m.color } }),
+        m.label
+      ))
+    );
+    sec.appendChild(legend);
+
     const list = h('div', { class: 'consensus-list' });
     for (const row of rows) {
       const badge = badgeFor(row.mentioning, c.models.length);
+      const isVariant = familyKey(row.name).generic && rows.some((o) => o !== row && isVariantOf(row.name, o.name));
       const rowEl = h('div', {
         class: `cons-row ${certMatches(row, state.cert) ? 'is-selected' : ''}`.trim(),
         dataset: { entityId: row.id, entityName: row.name },
       },
         h('div', { class: 'cons-name' },
           h('button', { type: 'button', class: 'entity-link', text: row.name, title: `${row.name} 자세히 보기`, onclick: () => selectCert({ id: row.id, name: row.name }) }),
+          isVariant ? h('span', { class: 'variant-tag', title: '같은 자격증을 AI마다 다르게 표기한 이름입니다 (예: 컴퓨터활용능력 1급 vs 컴퓨터활용능력 자격증)', text: '표기 다름' }) : null,
           makeStar(c.sc.id, { id: row.id, name: row.name })
         ),
         h('div', { class: 'cons-cells', 'aria-hidden': 'true' },
@@ -553,23 +991,20 @@
     }
     sec.appendChild(list);
 
-    const legendRow = h('p', { class: 'note' },
-      h('span', { text: '칸 순서: ' }),
-      c.models.map((m, i) => h('span', {}, h('span', { class: 'ai-dot', style: { '--mc': m.color, display: 'inline-block', width: '8px', height: '8px', margin: '0 3px 0 0' } }), `${m.label}${i < c.models.length - 1 ? ' · ' : ''}`))
-    );
-    sec.appendChild(legendRow);
-
     // Category-wide matrix (4-week, all questions in the category)
     if (c.category && c.category.matrix && c.category.matrix.rows && c.category.matrix.rows.length) {
       const mx = c.category.matrix;
       const surfaces = mx.surfaces || [];
       const details = h('details', { class: 'more' },
-        h('summary', {}, h('span', {}, '카테고리 전체 4주 매트릭스 보기 ', h('small', { text: `‘${c.category.name_ko}’ 질문 전체 합산 · ${mx.window ? mx.window.from_week + '~' + mx.window.to_week : ''}` })))
+        h('summary', {}, h('span', {}, '카테고리 전체 4주 표 보기 ', h('small', { text: `‘${c.category.name_ko}’ 질문 전체 합산 · ${mx.window ? mx.window.from_week + '~' + mx.window.to_week : ''}` })))
       );
       const body = h('div', { class: 'more-body' });
       body.appendChild(h('div', { class: 'mx-models' },
         h('span', { text: '' }),
-        surfaces.map((s) => h('span', { text: modelInfo(s.model_id, s.name).label, title: s.name }))
+        surfaces.map((s) => {
+          const info = modelInfo(s.model_id, s.name);
+          return h('span', { text: info.short || info.label, title: info.label });
+        })
       ));
       for (const r of mx.rows.slice(0, 10)) {
         const rowEl = h('div', { class: 'mx-row' }, h('span', { class: 'mx-name', text: r.name, title: r.name }));
@@ -580,7 +1015,7 @@
         });
         body.appendChild(rowEl);
       }
-      body.appendChild(h('p', { class: 'note', text: '숫자는 4주 동안 그 AI의 답변에 이름이 나온 횟수입니다. 한 AI의 시도 횟수(trials)는 모든 행이 같습니다.' }));
+      body.appendChild(h('p', { class: 'note', text: '숫자는 4주 동안 그 AI의 답변에 이름이 나온 횟수입니다. 한 AI가 이 질문에 답한 횟수는 모든 행이 같습니다.' }));
       details.appendChild(body);
       sec.appendChild(details);
     }
@@ -603,6 +1038,7 @@
     ));
     sec.appendChild(h('p', { class: 'block-dek', text: 'GenRank가 측정한 그 주의 실제 AI 답변입니다. 답변에 나온 이름 순서, 인용한 사이트, 원문을 그대로 펼쳐 볼 수 있습니다.' }));
     const wrap = h('div', { class: 'answers' });
+    const weightTip = 'GenRank 종합 점수에 반영되는 비중입니다(6곳 합 100%).';
     for (const m of c.models) {
       const resp = c.responsesByModel.get(m.modelId);
       if (!resp) {
@@ -615,12 +1051,12 @@
       const det = h('details', { class: 'answer-card', dataset: { model: m.modelId } });
       det.appendChild(h('summary', { class: 'answer-summary' },
         h('span', { class: 'ai-dot', style: { '--mc': m.color } }),
-        h('span', { class: 'answer-ai' }, `${m.label}`, h('small', { text: `${m.name || m.apiName}${m.weight != null ? ` · ${Math.round(m.weight * 100)}%` : ''}` })),
+        h('span', { class: 'answer-ai' }, `${m.label}`, h('small', { title: m.weight != null ? weightTip : null, text: `${m.name || m.apiName}${m.weight != null ? ` · ${Math.round(m.weight * 100)}%` : ''}` })),
         h('span', { class: 'answer-top' }, first ? [h('b', { text: '1순위' }), first.name] : '답변 없음'),
         h('span', { class: 'chev', text: '+' })
       ));
       if (!ok) {
-        det.appendChild(h('p', { class: 'answer-empty', text: resp.status === 'empty' ? '이 AI는 이 질문에 답하지 않았습니다(empty).' : `답변 상태: ${resp.status || 'unknown'}` }));
+        det.appendChild(h('p', { class: 'answer-empty', text: resp.status === 'empty' ? '이 질문에는 답하지 않았어요.' : '이번 주 답변을 받지 못했어요.' }));
         wrap.appendChild(det);
         continue;
       }
@@ -635,20 +1071,21 @@
           h('h4', { text: `이 AI가 인용한 곳 (${cites.length}개)` }),
           h('ul', { class: 'cite-list' }, cites.map((ct) => h('li', {},
             h('span', { class: 'type-chip', text: TYPE_LABELS[ct.type] || ct.type || '유형 없음' }),
-            h('a', { href: ct.url, target: '_blank', rel: 'noopener noreferrer', text: ct.domain || ct.url }),
-            ct.title ? h('span', { style: { color: 'var(--muted)', fontSize: '11.5px' }, text: `— ${ct.title}` }) : null
+            h('a', { href: cleanUrl(ct.url), target: '_blank', rel: 'noopener noreferrer', text: ct.domain || ct.url }),
+            ct.title ? h('span', { style: { color: 'var(--muted)', fontSize: '13px' }, text: `— ${ct.title}` }) : null
           )))
         ));
       } else {
         body.appendChild(h('div', { class: 'answer-block' }, h('h4', { text: '인용한 곳' }), h('p', { class: 'note', style: { marginTop: '0' }, text: '이 답변에는 인용 링크가 기록되지 않았습니다.' })));
       }
-      body.appendChild(h('pre', { class: 'answer-text', html: formatAnswer(resp.response_text || '(원문 없음)') }));
-      body.appendChild(h('p', { class: 'answer-foot', text: `측정 ${resp.measured_at ? resp.measured_at.replace('T', ' ').slice(0, 16) + ' UTC' : '—'} · 경로 ${resp.route || '—'} · 상태 ${resp.status}` }));
+      body.appendChild(h('p', { class: 'answer-caption', text: '아래는 AI가 질문자에게 되묻는 문장까지 원문 그대로 옮긴 답변입니다. 여기에 답을 입력할 수는 없습니다.' }));
+      body.appendChild(h('div', { class: 'answer-text', html: formatAnswer(resp.response_text || '(원문 없음)') }));
+      body.appendChild(h('p', { class: 'answer-foot', text: `측정 ${fmtKst(resp.measured_at)}` }));
       det.appendChild(body);
       wrap.appendChild(det);
     }
     sec.appendChild(wrap);
-    sec.appendChild(h('p', { class: 'note', text: '답변 원문은 GenRank API가 저장한 측정 시점의 텍스트를 그대로 옮겼습니다. 한 질문의 응답 수가 적을 수 있어 흐름 참고용으로 보시고, 중요한 결정은 각 자격증 기관의 공식 안내로 확인하세요.' }));
+    sec.appendChild(h('p', { class: 'note', text: '답변 원문은 GenRank API가 저장한 측정 시점의 텍스트를 그대로 옮겼습니다(링크의 추적 파라미터만 제거). 한 질문의 응답 수가 적을 수 있어 흐름 참고용으로 보시고, 중요한 결정은 각 자격증 기관의 공식 안내로 확인하세요.' }));
     return sec;
   }
 
@@ -664,7 +1101,7 @@
     const controls = h('div', { class: 'trend-controls', id: 'trend-controls' });
     const rowAll = h('div', { class: 'seg-row', role: 'tablist', 'aria-label': 'AI별 추이 선택' },
       h('span', { class: 'seg-label', text: '종합' }),
-      h('button', { type: 'button', class: 'seg-btn', role: 'tab', dataset: { mode: 'all' }, 'aria-selected': 'true', text: '패널 중 몇 %가 꼽았나', onclick: () => setTrendMode('all') }),
+      h('button', { type: 'button', class: 'seg-btn', role: 'tab', dataset: { mode: 'all' }, 'aria-selected': 'true', text: `${c.models.length}곳 중 몇 %가 꼽았나`, onclick: () => setTrendMode('all') }),
       h('span', { class: 'seg-label', text: 'AI별' }),
       c.models.map((m) => h('button', {
         type: 'button', class: 'seg-btn', role: 'tab', dataset: { mode: m.modelId }, 'aria-selected': 'false',
@@ -757,12 +1194,16 @@
     if (!root) return;
     root.textContent = '';
     const c = ctx();
-    const width = Math.max(280, Math.min(1000, Math.floor(root.clientWidth || 320) - 28));
     const isAgg = state.trendMode === 'all';
     if (!c.hist.weeks || !c.hist.weeks.length) {
       root.appendChild(h('p', { class: 'chart-empty', text: '이 질문의 9주 이력이 아직 없어요.' }));
       return;
     }
+    const rootWidth = Math.floor(root.clientWidth || 320);
+    const narrow = (window.innerWidth || 1200) <= 640 || rootWidth < 480;
+    const width = narrow ? 360 : Math.max(420, Math.min(1000, rootWidth - 8));
+    const height = narrow ? 280 : 300;
+
     let series = [];
     let chartTitle = '';
     let subtitle = '';
@@ -789,7 +1230,7 @@
         }),
       }));
       chartTitle = '9주 동안 몇 %의 AI가 답변에 넣었나';
-      subtitle = 'AI 패널이 12/6부터 6곳(이전 8곳)으로 바뀌어 비율(%)로 비교합니다';
+      subtitle = '측정 대상 AI가 12/6부터 6곳(이전 8곳)으로 바뀌어 비율(%)로 비교합니다';
     } else {
       const modelId = state.trendMode;
       const meta = modelMeta(modelId);
@@ -833,7 +1274,7 @@
     root.appendChild(box);
     drawChart(box, {
       width,
-      height: width < 520 ? 250 : 300,
+      height,
       labels: c.hist.weeks.map((w) => shortDate(w)),
       fullLabels: c.hist.weeks,
       series,
@@ -860,48 +1301,52 @@
 
   function drawChart(container, opts) {
     const { width, height, labels, fullLabels, series, invert, yMax, yTicks, yFormat, selectedName } = opts;
-    const pad = { l: width < 420 ? 34 : 42, r: 14, t: 14, b: 26 };
     const W = width;
     const H = height;
+    const narrow = W < 480;
+    const pad = { l: narrow ? 38 : 44, r: narrow ? 12 : 16, t: 22, b: narrow ? 30 : 28 };
     const plotW = W - pad.l - pad.r;
     const plotH = H - pad.t - pad.b;
     const n = labels.length;
     const x = (i) => pad.l + (n <= 1 ? plotW / 2 : (plotW * i) / (n - 1));
-    const yMin = invert ? 0 : 0;
     const y = (v) => {
-      const t = clamp((v - yMin) / ((yMax - yMin) || 1), 0, 1);
-      return pad.t + (invert ? (1 - t) : (1 - t)) * plotH;
+      const t = clamp(v / (yMax || 1), 0, 1);
+      return pad.t + (1 - t) * plotH;
     };
-    // y axis: non-inverted maps 0 at bottom, max at top. invert (rank): rank 1 should be top.
+    // invert (rank): rank 1 at top, yMax at bottom
     const yRank = (v) => {
-      // rank 1 at top, yMax at bottom
       const t = clamp((v - 1) / ((yMax - 1) || 1), 0, 1);
       return pad.t + t * plotH;
     };
+    const yOf = (v) => (invert ? yRank(v) : y(v));
+    const axisFont = narrow ? 12 : 11.5;
+    const xFont = narrow ? 11.5 : 11.5;
+    const labelFont = 11.5;
 
     const svg = svgEl('svg', {
       viewBox: `0 0 ${W} ${H}`, width: '100%', height: H, role: 'img',
-      'aria-label': `${opts.ariaLabel || '9주 추이 선 그래프'}`,
+      'aria-label': opts.ariaLabel || '9주 추이 선 그래프',
       preserveAspectRatio: 'xMidYMid meet',
     });
 
     // grid + y labels
     for (const tick of yTicks) {
-      const yy = invert ? yRank(tick) : y(tick);
+      const yy = yOf(tick);
       if (yy < pad.t - 1 || yy > pad.t + plotH + 1) continue;
       svg.appendChild(svgEl('line', { x1: pad.l, x2: W - pad.r, y1: yy, y2: yy, stroke: tick === (invert ? 1 : yTicks[0]) ? '#c9c0ae' : '#e7e1d4', 'stroke-width': 1 }));
-      svg.appendChild(svgEl('text', { x: pad.l - 6, y: yy + 3.5, 'text-anchor': 'end', 'font-size': width < 420 ? 9.5 : 10.5, fill: '#6f685c' }, yFormat(tick)));
+      svg.appendChild(svgEl('text', { x: pad.l - 6, y: yy + 4, 'text-anchor': 'end', 'font-size': axisFont, fill: '#6f685c' }, yFormat(tick)));
     }
-    // x labels
+    // x labels (first/last anchored inward so nothing is clipped at the viewBox edge)
     labels.forEach((lab, i) => {
       const xx = x(i);
+      const anchor = i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle';
+      const lx = i === 0 ? Math.max(2, xx - 2) : i === n - 1 ? Math.min(W - 2, xx + 2) : xx;
       svg.appendChild(svgEl('text', {
-        x: xx, y: H - 8, 'text-anchor': 'middle', 'font-size': n > 7 && width < 460 ? 9 : 10.5,
-        fill: '#6f685c',
+        x: lx, y: H - 9, 'text-anchor': anchor, 'font-size': xFont, fill: '#6f685c',
       }, lab));
     });
 
-    // series
+    // series lines + points
     series.forEach((s) => {
       const picked = selectedName && s.name === selectedName;
       const strokeW = picked ? 3.4 : 2.1;
@@ -910,29 +1355,56 @@
       s.values.forEach((v, i) => {
         if (v == null) { started = false; return; }
         const px = x(i);
-        const py = invert ? yRank(v) : y(v);
+        const py = yOf(v);
         if (!started) { d += `M${px.toFixed(1)},${py.toFixed(1)}`; started = true; }
         else d += `L${px.toFixed(1)},${py.toFixed(1)}`;
       });
       if (d) {
-        svg.appendChild(svgEl('path', { d, fill: 'none', stroke: s.color, 'stroke-width': strokeW, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', opacity: picked ? 1 : 0.92 }));
+        svg.appendChild(svgEl('path', { d, fill: 'none', stroke: s.color, 'stroke-width': strokeW, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', opacity: picked ? 1 : 0.9 }));
       }
       s.values.forEach((v, i) => {
         if (v == null) return;
         const px = x(i);
-        const py = invert ? yRank(v) : y(v);
-        const circ = svgEl('circle', { cx: px.toFixed(1), cy: py.toFixed(1), r: picked ? 4.2 : 3, fill: picked ? s.color : '#fffdf8', stroke: s.color, 'stroke-width': 2 });
+        const py = yOf(v);
+        const circ = svgEl('circle', { cx: px.toFixed(1), cy: py.toFixed(1), r: picked ? 4.4 : 3.2, fill: picked ? s.color : '#fffdf8', stroke: s.color, 'stroke-width': 2 });
         circ.appendChild(svgEl('title', {}, `${s.name} · ${fullLabels[i]}: ${(s.raw && s.raw[i]) || v}`));
         svg.appendChild(circ);
-        if (picked) {
-          svg.appendChild(svgEl('text', { x: px.toFixed(1), y: (py - 8).toFixed(1), 'text-anchor': 'middle', 'font-size': 10.5, 'font-weight': 700, fill: s.color }, (s.raw && s.raw[i]) || String(v)));
-        }
       });
     });
 
-    if (invert) {
-      // visual hint that lower number is better is on the title; nothing more needed
-    }
+    // labels: last point of every series + every point of the selected series.
+    // Placed with a small collision guard so labels never overlap each other.
+    const placed = [];
+    const canPlace = (lx, ly, gapX) => !placed.some((p) => Math.abs(p.x - lx) < gapX && Math.abs(p.y - ly) < 12);
+    const drawLabel = (px, py, text, color, anchorEnd) => {
+      const tx = anchorEnd ? px + 3 : px;
+      const candidates = [py - 9, py + 18, py - 22, py + 31, py - 35];
+      let ty = candidates.find((cy) => cy > 4 && cy < H - pad.b + 2 && canPlace(tx, cy, anchorEnd ? 64 : 34));
+      if (ty == null) ty = py - 9;
+      placed.push({ x: tx, y: ty });
+      svg.appendChild(svgEl('text', {
+        x: tx.toFixed(1), y: ty.toFixed(1), 'text-anchor': anchorEnd ? 'end' : 'middle',
+        'font-size': labelFont, 'font-weight': 700, fill: color,
+      }, text));
+    };
+    const lastPointIndex = (s) => s.values.reduce((acc, v, i) => (v != null ? i : acc), -1);
+
+    series.forEach((s) => {
+      if (!(selectedName && s.name === selectedName)) return;
+      const lastIdx = lastPointIndex(s);
+      s.values.forEach((v, i) => {
+        if (v == null) return;
+        drawLabel(x(i), yOf(v), (s.raw && s.raw[i]) || String(v), s.color, i === lastIdx && i === n - 1);
+      });
+    });
+    series.forEach((s) => {
+      if (selectedName && s.name === selectedName) return;
+      const lastIdx = lastPointIndex(s);
+      if (lastIdx < 0) return;
+      const v = s.values[lastIdx];
+      drawLabel(x(lastIdx), yOf(v), (s.raw && s.raw[lastIdx]) || String(v), s.color, lastIdx === n - 1);
+    });
+
     container.appendChild(svg);
   }
 
@@ -1084,7 +1556,9 @@
     const shell = document.getElementById('bookmark-shell');
     if (!shell) return;
     shell.textContent = '';
-    if (!state.data) return;
+    if (!state.data) { shell.hidden = true; return; }
+    if (!state.bookmarks.length) { shell.hidden = true; return; }
+    shell.hidden = false;
     const sc = activeScenario();
     const c = ctx();
     const mine = state.bookmarks.filter((b) => b.s === sc.id);
@@ -1093,7 +1567,7 @@
     panel.appendChild(h('p', { class: 'bookmark-title' }, '★ 내 찜', h('small', { text: '이 브라우저에만 저장' })));
     const items = h('div', { class: 'bookmark-items' });
     if (!mine.length) {
-      items.appendChild(h('p', { class: 'bm-empty', text: '자격증 옆 ☆을 누르면 여기에 담기고, 다음 주에 다시 열 때 지난주 대비 순위 변동이 표시됩니다.' }));
+      items.appendChild(h('p', { class: 'bm-empty', text: '이 상황에서 찜한 자격증은 아직 없어요.' }));
     } else {
       for (const b of mine) {
         const cur = (b.id && c.weeklyRankById.get(b.id)) || c.weeklyRankByName.get(b.name);
@@ -1133,13 +1607,14 @@
     ));
   }
   function showError(err) {
+    try { console.warn('[AI 자격증 상담소] 데이터를 불러오지 못했습니다.', err); } catch (_) { /* noop */ }
     const reportEl = document.getElementById('report');
     reportEl.setAttribute('aria-busy', 'false');
     reportEl.textContent = '';
     reportEl.appendChild(h('div', { class: 'state state-error', role: 'alert' },
       h('p', { class: 'state-title', text: '이번 주 데이터를 받지 못했어요.' }),
-      h('p', { class: 'state-desc', text: '네트워크가 끊겼거나 GitHub Pages에 이번 주 스냅샷이 아직 올라오지 않았을 수 있습니다. 이전 주 데이터가 있으면 잠시 후 다시 열어 주세요.' }),
-      h('p', { class: 'state-stale', text: `오류: ${err && err.message ? err.message : '알 수 없음'} · 데이터 경로: ${DATA_URL}` }),
+      h('p', { class: 'state-desc', text: '일시적인 네트워크 오류가 났어요. 잠시 후 다시 시도해 주세요.' }),
+      h('p', { class: 'state-stale', text: '출처: GenRank.com' }),
       h('button', { type: 'button', class: 'btn-retry', text: '다시 불러오기', onclick: () => init() })
     ));
   }
@@ -1202,6 +1677,7 @@
       const hashRow = hashCert ? c0.consensus.find((r) => r.name === hashCert.name) : null;
       state.cert = hashRow ? { id: hashRow.id, name: hashRow.name } : (hashCert && hashCert.name) ? hashCert : defaultCertFor(c0);
       hydrateStatic(data);
+      syncBarHeight();
       renderScenarioCards();
       renderReport();
       updateHash();
@@ -1213,7 +1689,10 @@
   let resizeTimer = null;
   window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => { if (state.data && document.getElementById('trend-visual')) renderTrendVisual(); }, 180);
+    resizeTimer = setTimeout(() => {
+      syncBarHeight();
+      if (state.data && document.getElementById('trend-visual')) renderTrendVisual();
+    }, 180);
   });
   window.addEventListener('hashchange', () => {
     if (!state.data) return;
