@@ -34,6 +34,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -593,6 +594,97 @@ def write_json_atomic(path: str, payload) -> None:
         raise
 
 
+def stage_index_in_actions(index_path: str) -> bool:
+    """Stage index.html for the weekly CI commit.
+
+    refresh.yml runs `git add data/` only, so when this script runs inside GitHub
+    Actions and index.html was rewritten, stage it here as well; the workflow's
+    `git diff --cached --quiet` check and commit then include it with the snapshot.
+    """
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return False
+    try:
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        rel = os.path.relpath(os.path.abspath(index_path), root)
+        res = subprocess.run(["git", "-C", root, "add", "--", rel], capture_output=True, text=True, check=False)
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def write_text_atomic(path: str, text: str) -> None:
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".tmp-", suffix=".html", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+        os.chmod(tmp_path, 0o644)
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def index_static_texts(snapshot: dict) -> dict:
+    """Static (no-JS) texts for index.html, matching what app.js hydrateStatic() writes."""
+    label = snapshot.get("week_label") or ""
+    week = snapshot.get("week_start") or ""
+    methodology = snapshot.get("methodology") or {}
+    mv = ((methodology.get("current") or {}).get("version")) or ""
+    return {
+        "week_phrase": f"측정 주 {label} ({week})",
+        "week_short": f"측정 주 {label} · 출처: GenRank.com",
+        "issue_week": f"측정 주 {label} ({week}) · 출처: GenRank.com",
+        "issue_top": f"제 {label}호 · 출처: GenRank.com",
+        "methodology": f"방법론 v{mv} · 서버·로그인·개인정보 수집 없음." if mv else None,
+    }
+
+
+def update_index_static(index_path: str, snapshot: dict) -> bool:
+    """Bake the current measurement week into index.html raw HTML.
+
+    A crawler that does not run JavaScript reads the initial HTML only, so the
+    placeholders there must carry the real measurement week (not an em dash).
+    Returns True when the file changed.
+    """
+    if not os.path.isfile(index_path):
+        return False
+    with open(index_path, "r", encoding="utf-8") as fh:
+        html = fh.read()
+    texts = index_static_texts(snapshot)
+    if not snapshot.get("week_label") or not snapshot.get("week_start"):
+        return False
+    new = re.sub(r"측정 주 \d{4}-\d{2} \(\d{4}-\d{2}-\d{2}\)", texts["week_phrase"], html)
+    new = re.sub(r"측정 주 \d{4}-\d{2} · 출처: GenRank\.com", texts["week_short"], new)
+    new = re.sub(
+        r'<span id="issue-week">[^<]*</span>',
+        f'<span id="issue-week">{texts["issue_week"]}</span>',
+        new,
+        count=1,
+    )
+    new = re.sub(
+        r'(<p class="issue-line" id="issue-top">)[^<]*(</p>)',
+        lambda m: m.group(1) + texts["issue_top"] + m.group(2),
+        new,
+        count=1,
+    )
+    if texts["methodology"]:
+        new = re.sub(
+            r'(<p class="footer-fine" id="footer-fine">)방법론 v[0-9.]+ · 서버·로그인·개인정보 수집 없음\.(</p>)',
+            lambda m: m.group(1) + texts["methodology"] + m.group(2),
+            new,
+            count=1,
+        )
+    if new == html:
+        return False
+    write_text_atomic(index_path, new)
+    return True
+
+
 def write_snapshot_js_atomic(path: str, payload) -> None:
     """Write the same snapshot as a plain JS file: window.__GENRANK_SNAPSHOT__ = {...};"""
     directory = os.path.dirname(path) or "."
@@ -793,6 +885,7 @@ def main(argv=None) -> int:
     parser.add_argument("--out-dir", default="data")
     parser.add_argument("--weeks", type=int, default=9)
     parser.add_argument("--min-interval", type=float, default=2.1, help="seconds between requests")
+    parser.add_argument("--index-html", default=None, help="index.html to refresh static measurement-week texts (default: <out-dir>/../index.html)")
     args = parser.parse_args(argv)
 
     key = (os.environ.get("GENRANK_API_KEY") or "").strip()
@@ -833,6 +926,9 @@ def main(argv=None) -> int:
     write_json_atomic(latest_file, snapshot)
     write_snapshot_js_atomic(week_js_file, snapshot)
     write_snapshot_js_atomic(latest_js_file, snapshot)
+    index_path = args.index_html or os.path.join(os.path.dirname(os.path.abspath(out_dir)), "index.html")
+    index_changed = update_index_static(index_path, snapshot)
+    index_staged = stage_index_in_actions(index_path) if index_changed else False
 
     print(
         f"snapshot ok: week {snapshot['week_label']} ({snapshot['week_start']}), "
@@ -844,6 +940,7 @@ def main(argv=None) -> int:
         print(f"  - {sc['id']}: {q.get('slug')} ({sc.get('matched_by')}) · {q.get('text')}")
     print(f"wrote {week_file} and {latest_file} (plus week-latest.js)")
     print(f"wrote {provenance['response_count']} raw API responses under {os.path.join(out_dir, 'raw', snapshot['week_start'])}/ (ETag·sha256 in provenance)")
+    print(f"index.html static measurement week {'updated' if index_changed else 'already current'} ({index_path})" + (" — staged for the weekly commit" if index_staged else ""))
     return 0
 
 

@@ -74,7 +74,9 @@
 
 **고정 표기**(실제로 스크롤해도 상단에 붙는 띠 + 리포트 머리): `측정 주 {week_label} ({week_start}) · 출처: GenRank.com` / `추천/취업 보장 아님 · 매주 변동되는 AI 응답 통계`. `.issue-bar`는 `<header>` 밖 `body` 직계의 `position: sticky`라 문서 끝까지 상단에 붙고, 모바일(≤640px)에서는 측정 주·출처 한 줄(약 32px)만 남깁니다. 높이는 JS가 `--bar-h`에 반영해 앵커 이동(`scroll-margin-top`)과 상황 전환 스크롤 오프셋에 씁니다. 푸터는 주차 중복을 덜어내 1문장 면책 + 방법론·개인정보 1줄 + 링크 1줄로 압축했습니다.
 
-**오류·빈 상태**: 임베드 스냅샷(`data/week-latest.js`)이 없을 때만 로딩(스피너+문구)을 보여 주고, 네트워크/HTTP 오류(안내+“다시 불러오기”, 15초 타임아웃), 빈 스냅샷, 이번 주 응답이 없는 AI(“이 질문에 답하지 않음”), 9주 이력 없음, 인용 없음 상태를 각각 문구로 처리합니다. 평소에는 `data/week-latest.js`를 `<script>`로 동기 로드해 `fetch()`를 기다리지 않고 **0 ms에 첫 리포트**(3신호·①·차트)를 그린 뒤, 백그라운드 `fetch(data/week-latest.json)`으로 최신 스냅샷만 확인합니다(같으면 아무 일도 하지 않음).
+**정적 HTML에도 측정 주를 박아 둡니다**: JavaScript를 실행하지 않는 크롤러는 `index.html` 원문만 읽기 때문에, `#issue-week`(`측정 주 2026-52 (2026-12-20) · 출처: GenRank.com`), `#issue-top`(`제 2026-52호 · 출처: GenRank.com`), `#footer-fine`(`방법론 v7.2 · …`), `<title>`, meta description·og·twitter, `<noscript>`에 실제 측정 주가 들어 있습니다(`측정 주 —` 같은 자리표시자 없음). `scripts/fetch_genrank.py`가 매주 스냅샷을 쓸 때 `update_index_static()`으로 이 정적 텍스트들도 새 주차로 함께 갱신하고, GitHub Actions 실행 중에는 바뀐 `index.html`을 스스로 `git add`해 `refresh.yml`의 주간 커밋에 `data/`와 같이 들어갑니다.
+
+**오류·빈 상태**: 임베드 스냅샷(`data/week-latest.js`)이 없을 때만 로딩(스피너+문구)을 보여 주고, 네트워크/HTTP 오류(안내+“다시 불러오기”, 15초 타임아웃), 빈 스냅샷, 이번 주 응답이 없는 AI(“이 질문에 답하지 않음”), 9주 이력 없음, 인용 없음 상태를 각각 문구로 처리합니다. 평소에는 `data/week-latest.js`를 `<script>`로 동기 로드해 `fetch()`를 기다리지 않고 **0 ms에 첫 리포트**(3신호·①·차트)를 그린 뒤, 백그라운드 `fetch(data/week-latest.json)`으로 최신 스냅샷만 확인합니다(같으면 아무 일도 하지 않음). 이 오류·빈 결과 폴백과 36조합 판정 4종은 Playwright로 실제 재현해 **`data/ui-verification.txt`**(`scripts/verify_ui.py`, 64/64 통과)에 기록했습니다.
 
 ### 스크린샷
 
@@ -125,7 +127,8 @@
 - `data/week-{week_start}.json` 과 `data/week-latest.json`(같은 내용) — `week_start`, `week_label`, `methodology`, `runs`, `models`, `categories{rankings, matrix, graph, citations}`, `scenarios[{question, responses, cells_4w, history, derived}]`, `api_usage`, `provenance{raw_dir, captured_at, response_count, requests[]}`
 - `data/week-{week_start}.js` 와 `data/week-latest.js` — 같은 스냅샷을 `window.__GENRANK_SNAPSHOT__ = {...};`로 심은 파일입니다. `index.html`이 `app.js` 직전에 `<script src="data/week-latest.js"></script>`로 동기 로드해 첫 화면이 네트워크 `fetch()`를 기다리지 않고 즉시(0 ms) 그려지고, `app.js`는 그 뒤 백그라운드 `fetch('data/week-latest.json')`으로 최신 주간 스냅샷인지만 확인합니다(내용이 같으면 다시 그리지 않음). `fetch_genrank.py`가 JSON과 JS 4개 파일을 함께 씁니다.
 - **`data/raw/{week_start}/`** — 같은 주 API 응답 **원문 25개 파일**(`01_models.json` … `25_questions__education-best-general-3__history__weeks-9.json`). 응답 본문 바이트를 그대로 저장하고, Authorization 헤더(API 키)는 저장하지 않습니다. 각 파일의 `path`·`query`·`status`·`ETag`·`bytes`·`sha256`·`fetched_at`은 스냅샷의 `provenance.requests[]`에 기록됩니다.
-- `data/verification.txt` · `data/verification.js` — `scripts/verify_snapshot.py`가 원본 25개 ↔ 스냅샷 ↔ 화면 숫자를 대조해 **136/136 통과**로 생성하는 보고서와 요약(사이트의 「데이터 검증」 접힘 요약줄이 이 요약을 읽음). 매주 GitHub Actions(`refresh.yml`)가 fetch → verify → `git add data/` 순서로 함께 커밋합니다.
+- `data/verification.txt` · `data/verification.js` — `scripts/verify_snapshot.py`가 원본 25개 ↔ 스냅샷 ↔ 화면 숫자를 대조해 **136/136 통과**로 생성하는 보고서와 요약(사이트의 「데이터 검증」 접힘 요약줄이 이 요약을 읽음). 매주 GitHub Actions(`refresh.yml`)가 fetch → verify → `git add data/` 순서로 함께 커밋합니다(`fetch_genrank.py`가 바뀐 `index.html`도 스테이징).
+- `data/ui-verification.txt` — `scripts/verify_ui.py`가 실제 Chromium(Playwright)으로 배포본을 조작해 남긴 **UI 검증 보고서(64/64)**: ① JavaScript 미실행 크롤러가 읽는 정적 HTML의 측정 주 ② 4상황 × 예산 3 × 기간 3 = **36조합 판정 4종**(규칙 재계산 대조, 지금 결제 OK 3 · 무료·국비부터 12 · 한 주 더 지켜보기 3 · 재확인 필요 18) ③ 판정 4종 PNG 카드 1080×1350 ④ 빈 결과·API 503 폴백(오류 안내+다시 불러오기 → 복구, 빈 스냅샷 안내, 백그라운드 오류 시 임베드 유지) ⑤ 모바일 390px 가드레일(높이·글자·로딩 0회). `python3 scripts/verify_ui.py https://jinrov41-spec.github.io/ai-cert-counselor/ --out data/ui-verification.txt`로 언제든 다시 만들 수 있습니다(API 키 불필요).
 - AI 답변 원문(`response_text`)·엔티티 순서·인용은 **가공하지 않고 그대로** 저장합니다. 화면에서 원문은 마크다운(제목·목록·표·링크)만 HTML로 정리해 읽기 쉽게 보여 주고, 링크에서는 `utm_*`·`#page` 추적 파라미터만 제거합니다. 4주 셀과 9주 이력은 파일 크기를 줄이려고 인덱스 배열(`[entityIdx, modelIdx, mentions, trials, mean_rank]`, `[weekIdx, entityIdx, modelIdx, mentioned, rank]`)로만 압축했고 값은 원본 그대로입니다.
 - `week_change` / `period_change`(화면 자체 참고 순위: 그 주 답변에 꼽은 AI 수 → 평균 순위)는 `derived`에 계산 과정을 남겨 두었고, 화면에 **“화면 자체 참고 순위”**라고 명시합니다. GenRank 공식 카테고리 순위(`rankings`)와 섞지 않습니다.
 - 실패 시: 핵심 호출이 재시도 끝에 실패하면 스크립트가 **non-zero로 종료하고 파일을 쓰지 않아** 이전 스냅샷이 그대로 유지됩니다.
@@ -151,6 +154,14 @@ python3 scripts/verify_snapshot.py data/week-latest.json --report data/verificat
 | 원본 응답 25개 SHA-256·ETag | GET 25 endpoints | provenance.requests[] | 25/25 일치 |
 
 네 상황 모두의 대조 행(24행)과 그룹별 검사 수(A 파일·신원 15 · B 원본↔스냅샷 42 · C 스냅샷 내부 39 · D 화면 숫자↔원본 24 · E 무료후보·판정입력 16 = **136**)는 `data/verification.txt`에 있습니다. 같은 표를 배포 화면 하단 **「데이터 검증」** 접힘에서도 열 수 있고, 원본 응답 폴더·스냅샷 JSON·검증 보고서·검증 스크립트·Actions 실행 기록으로 바로 링크됩니다. 미리보기로 스냅샷을 보는 방법: `python3 -m http.server` 후 `/data/week-latest.json` 또는 `/data/verification.txt`.
+
+UI 검증(Playwright 실제 조작)은 `data/ui-verification.txt`에 있습니다:
+
+```bash
+python3 scripts/verify_ui.py https://jinrov41-spec.github.io/ai-cert-counselor/ --out data/ui-verification.txt
+# → RESULT: 64/64 checks passed — PASS
+#   [0] 정적 HTML 측정 주  [1] 36조합 판정 4종  [2] PNG 카드 4종  [3] 빈 결과·API 오류 폴백  [4] 모바일 390px 가드레일
+```
 
 - **같은 주라는 체인**: ① Actions `refresh.yml`이 25회 GET → `data/raw/2026-12-20/` ② `/runs`: `week_start 2026-12-20` · `status completed` · run `28667522-4104-43ce-851a-42b1b7158589` · completed `2026-12-19T16:32:51Z` ③ 원본 응답 `week_start 2026-12-20` · `measured_at` 2026-12-20 01:19 KST ④ 스냅샷 `week_start` · `derived.weekly` 마지막 주 == 2026-12-20 ⑤ 화면 상단 띠 “측정 주 2026-52 (2026-12-20)” · 방법론 v7.2 ⑥ `verification.txt` 136/136.
 - **인덱스 배열 기준**: `cells_4w.cells`는 8개 모델(구 패널 2곳 포함)을 담고 화면·검증은 `sc.models`의 **활성 6곳만 필터**합니다(예: 컴활 1급 — 8모델 합이 아니라 활성 6모델 합 **14/24**).
@@ -207,7 +218,7 @@ python3 scripts/verify_snapshot.py data/week-latest.json --report data/verificat
 - **공모전 기간 커밋**: 2026-12-21 첫 커밋(README·문제정의) → 수집 스크립트·워크플로 → 정적 웹앱(HTML/CSS/JS) → 데이터 스냅샷(Actions 자동 커밋) → 검증·README 다듬기. `git log`에서 그대로 확인할 수 있습니다.
 - **AI 코딩 도구**: **Pickle**(Claude 기반 개인 비서 에이전트, 서효진 님의 지시로 동작)을 코드 작성 보조로 사용했습니다 — `scripts/fetch_genrank.py`, `scripts/verify_snapshot.py`, `.github/workflows/refresh.yml`, `index.html`·`styles.css`·`app.js`, 이 README 초안 작성, GenRank API v2 응답 스키마 확인, Playwright 자동 점검. **주제 선택·요구사항 결정·GenRank 참가 등록·API 키 Secret 등록·검수·최종 제출은 참가자(서효진)가 직접** 했고, 데이터는 AI 도구가 아니라 **GenRank.com API v2**에서만 가져옵니다.
 - **외부 코드·에셋**: 없음. 차트는 SVG를 직접 손으로 그리고, 판정서 PNG 카드는 Canvas API로 직접 그리며(외부 라이브러리·폰트·이미지 0), 아이콘은 유니코드 문자(★, ①~⑨, ▲▼)와 헤더·파비콘용 인라인 SVG 배지(체크 표시)만 씁니다. 폰트는 기기 기본 폰트, 사진 이미지는 없습니다(소셜 미리보기용 `docs/screenshots/og-image.png` 1장 제외). 라이브러리·프레임워크·빌드 도구 0개.
-- **자동 검증**: `scripts/verify_snapshot.py`(**136/136**: 원본 25개 SHA-256·ETag·바이트 대조, 스냅샷 내부 일관성, 화면 숫자 24행 재계산, 무료 후보·판정 입력 A·B·T), Playwright로 모바일 390px·360px·데스크톱 1280px에서 콘솔/네트워크 오류 0, 가로 스크롤·오버플로 요소 0(접힘을 모두 펼친 상태·판정서 모달 포함), 고정 띠 `position: sticky` 실측, 4개 상황 모두 기본 선택 자격증 = 3신호 헤드라인 = 상황 카드 1순위 자격증 일치, 3신호 각 행 1줄, 모바일 390px 문서 높이 3,111px·노출 텍스트 1,947자(360px 3,147px), 14px 미만 글자 0.67%, 44px 미만 터치 타깃 0개(54개 중), 판정서 모달 열기 전후 문서 높이 동일·`:modal` true·Esc/닫기/배경 클릭 닫힘·포커스 버튼 복귀, **4상황 × 예산 3 × 기간 3 = 36조합 전부 오류 0·판정 4종 모두 출현**(무료·국비 12 · 재확인 18 · 한 주 더 3 · 지금 결제 OK 3), PNG 카드 1080×1350·용량 200KB 이상·파일명에 측정 주·자격증명 포함·미리보기 표시, ② 행 응답 인용 숫자(13%·6%·17%·0%)가 상황마다 다름, 「데이터 검증」 요약 `136/136 통과`·펼침 8행·링크 5개, 첫 프레임 로딩 문구 0회·`.verdict` 즉시 존재, ③ 한 번에 1곳만 열림·①→③ 원문 이동, 중첩 대괄호 마크다운 링크 렌더, 차트 라벨 겹침 보정, 상세 `<details>` 기본 접힘·펼침 동작을 확인했습니다.
+- **자동 검증**: `scripts/verify_snapshot.py`(**136/136**: 원본 25개 SHA-256·ETag·바이트 대조, 스냅샷 내부 일관성, 화면 숫자 24행 재계산, 무료 후보·판정 입력 A·B·T), `scripts/verify_ui.py` → **`data/ui-verification.txt` 64/64**(정적 HTML 측정 주, 36조합 판정 4종, PNG 4종, 빈 결과·API 503 폴백·다시 불러오기 복구, 모바일 390px 3,111px/1,947자·로딩 0회), Playwright로 모바일 390px·360px·데스크톱 1280px에서 콘솔/네트워크 오류 0, 가로 스크롤·오버플로 요소 0(접힘을 모두 펼친 상태·판정서 모달 포함), 고정 띠 `position: sticky` 실측, 4개 상황 모두 기본 선택 자격증 = 3신호 헤드라인 = 상황 카드 1순위 자격증 일치, 3신호 각 행 1줄, 모바일 390px 문서 높이 3,111px·노출 텍스트 1,947자(360px 3,147px), 14px 미만 글자 0.67%, 44px 미만 터치 타깃 0개(54개 중), 판정서 모달 열기 전후 문서 높이 동일·`:modal` true·Esc/닫기/배경 클릭 닫힘·포커스 버튼 복귀, **4상황 × 예산 3 × 기간 3 = 36조합 전부 오류 0·판정 4종 모두 출현**(무료·국비 12 · 재확인 18 · 한 주 더 3 · 지금 결제 OK 3), PNG 카드 1080×1350·용량 190KB 이상·파일명에 측정 주·자격증명 포함·미리보기 표시, ② 행 응답 인용 숫자(13%·6%·17%·0%)가 상황마다 다름, 「데이터 검증」 요약 `136/136 통과`·펼침 8행·링크 5개, 첫 프레임 로딩 문구 0회·`.verdict` 즉시 존재, ③ 한 번에 1곳만 열림·①→③ 원문 이동, 중첩 대괄호 마크다운 링크 렌더, 차트 라벨 겹침 보정, 상세 `<details>` 기본 접힘·펼침 동작을 확인했습니다.
 
 ## 10. 출처 · 라이선스
 
