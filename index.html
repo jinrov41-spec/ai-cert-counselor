@@ -56,8 +56,7 @@
       <p class="kicker">GenRank 주간 리포트 · 같은 질문을 AI 6곳에 넣어봤습니다</p>
       <h1 id="hero-title">학원비 내기 전에,<br><em>AI 6곳</em>에 먼저 물어봤다</h1>
       <p class="standfirst">
-        <span class="sf-long">유튜브·블로그 “유망 자격증 TOP 7”은 대부분 학원 홍보 글을 인용합니다. 같은 질문을 ChatGPT·네이버 AI 브리핑·네이버 AI탭·Claude·Gemini·구글 AI 개요 6곳에 똑같이 넣고, <strong>누가 무엇을 1순위로 꼽았는지·서로 얼마나 갈렸는지·근거가 공공기관 사이트인지 블로그인지·9주 동안 어떻게 변했는지</strong>를 한 장에 정리했습니다.</span>
-        <span class="sf-short">같은 질문을 AI 6곳에 넣고 <strong>1순위·엇갈림·근거(공공기관 vs 블로그)·9주 추이</strong>를 한 장에 정리했습니다.</span>
+        <span>같은 질문을 AI 6곳에 넣고 <strong>1순위·엇갈림·근거(공공기관 vs 블로그)·9주 추이</strong>를 한 장에 정리했습니다.</span>
       </p>
       <dl class="hero-facts" id="hero-facts" aria-live="polite">
         <div><dt>측정 주</dt><dd id="fact-week">—</dd></div>
@@ -69,7 +68,7 @@
     <section class="scenarios wrap" aria-labelledby="scenarios-title">
       <div class="section-head">
         <h2 id="scenarios-title" class="section-title">지금 나에게 맞는 상황을 고르세요</h2>
-        <p class="section-dek">카드를 누르면 아래 리포트가 바뀝니다. 로그인·입력 없이 바로 열립니다.</p>
+        <p class="section-dek">카드를 누르면 아래 리포트가 바로 바뀝니다 (로그인 없음).</p>
       </div>
       <div class="scenario-grid" id="scenario-grid"></div>
       <div class="extended-grid" id="extended-grid"></div>
@@ -81,30 +80,32 @@
       <div class="state state-loading" id="loading-state">
         <span class="spinner" aria-hidden="true"></span>
         <p class="state-title">이번 주 GenRank 집계를 불러오는 중…</p>
-        <p class="state-desc">AI 6곳의 답변 원문과 순위표를 준비하고 있습니다.</p>
+        <p class="state-desc">AI 6곳의 답변과 순위표를 준비하고 있어요.</p>
       </div>
     </article>
 
-    <section class="howto wrap" aria-labelledby="howto-title">
-      <h2 id="howto-title" class="section-title">이 리포트 읽는 법</h2>
-      <ol class="howto-list">
-        <li><strong>결제 전 3신호</strong> — ① AI 합의도(4주 동안 몇 곳이 꼽았나) ② 근거 출처(공공·공식 비율) ③ 9주 추이를 세 줄로 먼저 봅니다.</li>
-        <li><strong>① 첫 추천</strong> — 질문 하나에 AI 6곳이 각각 무엇을 1순위로 답했는지 봅니다.</li>
-        <li><strong>② 만장일치 vs 엇갈림</strong> — 4주 동안 몇 곳의 AI가 그 자격증을 꺼냈는지 봅니다.</li>
-        <li><strong>③ 답변 원문</strong> — AI가 실제로 쓴 문장과 인용한 사이트를 펼쳐 확인합니다.</li>
-        <li><strong>④ 9주 추이</strong> — 최근 9주 동안 순위가 오르내린 자격증을 봅니다.</li>
-        <li><strong>⑤ 함께 나온 조합</strong> — 같은 답변에서 자주 같이 언급된 자격증을 봅니다.</li>
-        <li><strong>⑥ 근거 출처</strong> — AI가 공공기관·자격증 기관을 봤는지, 블로그·커뮤니티를 봤는지 비교합니다.</li>
-      </ol>
-      <p class="howto-note">★ 자격증 이름 옆 별을 누르면 이 브라우저에만 저장되고, 다음 주에 다시 열 때 지난주 대비 순위 변동이 찜 목록에 뜹니다. 결제 전에는 응시 자격·수강료·국비지원 여부를 학원·공식 기관 안내로 꼭 확인하세요 — 이 리포트는 비용·합격률을 다루지 않습니다.</p>
-    </section>
+    <details class="more howto wrap" aria-labelledby="howto-title">
+      <summary><span><h2 id="howto-title" class="howto-title">이 리포트 읽는 법</h2> <small>7줄 요약 · 찜은 이 브라우저에만 저장</small></span></summary>
+      <div class="more-body howto-body">
+        <ol class="howto-list">
+          <li><strong>결제 전 3신호</strong> — 합의도·근거 출처·9주 추이를 먼저 봅니다.</li>
+          <li><strong>① 첫 추천</strong> — AI 6곳이 각각 무엇을 1순위로 답했나.</li>
+          <li><strong>② 만장일치 vs 엇갈림</strong> — 4주 동안 몇 곳이 꺼냈나.</li>
+          <li><strong>③ 답변 원문</strong> — 실제 문장과 인용 사이트.</li>
+          <li><strong>④ 9주 추이</strong> — 최근 9주 순위 변화.</li>
+          <li><strong>⑤ 함께 나온 조합</strong> — 같은 답변에 같이 나온 자격증.</li>
+          <li><strong>⑥ 근거 출처</strong> — 공공·공식 vs 블로그·커뮤니티.</li>
+        </ol>
+        <p class="howto-note">★ 별을 누르면 이 브라우저에만 저장되고, 다음 주에 지난주 대비 순위 변동이 찜 목록에 뜹니다. 결제 전 응시 자격·수강료·국비지원은 학원·공식 기관 안내로 확인하세요.</p>
+      </div>
+    </details>
   </main>
 
   <footer class="site-footer" id="site-footer">
     <div class="wrap footer-inner">
       <p class="footer-attrib" id="footer-attrib">측정 주 — · 출처: GenRank.com</p>
       <p class="footer-disclaimer"><strong>추천/취업 보장 아님 · 매주 변동되는 AI 응답 통계.</strong> GenRank 점수는 AI 6곳이 브랜드를 얼마나 자주·앞서 언급했는지의 집계이며, 자격증의 가치나 취업·합격을 보장하지 않습니다.</p>
-      <p class="footer-fine" id="footer-fine">서버·로그인·개인정보 수집 없음. 모든 데이터는 브라우저가 정적 JSON 파일 하나를 읽어 표시합니다. 일부 질문의 응답 수는 적을 수 있어 흐름 참고용이며, 판단은 카테고리 순위표와 함께 보세요.</p>
+      <p class="footer-fine" id="footer-fine">측정 주 — 측정 · 방법론 — · 서버·로그인·개인정보 수집 없음(정적 JSON 1개). 질문별 응답 수는 흐름 참고용.</p>
       <p class="footer-links"><a href="#top">맨 위로</a> · <a href="https://www.genrank.com/api/v2/docs.md" target="_blank" rel="noopener noreferrer">GenRank API v2 문서</a></p>
     </div>
   </footer>
