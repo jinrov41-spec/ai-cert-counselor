@@ -1319,9 +1319,9 @@
       return pad.t + t * plotH;
     };
     const yOf = (v) => (invert ? yRank(v) : y(v));
-    const axisFont = narrow ? 12 : 11.5;
-    const xFont = narrow ? 11.5 : 11.5;
-    const labelFont = 11.5;
+    const axisFont = narrow ? 12.5 : 11.5;
+    const xFont = narrow ? 12 : 11.5;
+    const labelFont = narrow ? 12 : 11.5;
 
     const svg = svgEl('svg', {
       viewBox: `0 0 ${W} ${H}`, width: '100%', height: H, role: 'img',
@@ -1336,13 +1336,14 @@
       svg.appendChild(svgEl('line', { x1: pad.l, x2: W - pad.r, y1: yy, y2: yy, stroke: tick === (invert ? 1 : yTicks[0]) ? '#c9c0ae' : '#e7e1d4', 'stroke-width': 1 }));
       svg.appendChild(svgEl('text', { x: pad.l - 6, y: yy + 4, 'text-anchor': 'end', 'font-size': axisFont, fill: '#6f685c' }, yFormat(tick)));
     }
-    // x labels (first/last anchored inward so nothing is clipped at the viewBox edge)
+    // x labels (on narrow screens show every other week so 5-char dates don't touch;
+    // first/last stay inside the viewBox edge)
     labels.forEach((lab, i) => {
+      if (narrow && n > 6 && i % 2 !== 0 && i !== n - 1) return;
       const xx = x(i);
-      const anchor = i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle';
-      const lx = i === 0 ? Math.max(2, xx - 2) : i === n - 1 ? Math.min(W - 2, xx + 2) : xx;
+      const lx = clamp(xx, 18, W - 18);
       svg.appendChild(svgEl('text', {
-        x: lx, y: H - 9, 'text-anchor': anchor, 'font-size': xFont, fill: '#6f685c',
+        x: lx, y: H - 9, 'text-anchor': 'middle', 'font-size': xFont, fill: '#6f685c',
       }, lab));
     });
 
@@ -1376,15 +1377,17 @@
     // Placed with a small collision guard so labels never overlap each other.
     const placed = [];
     const canPlace = (lx, ly, gapX) => !placed.some((p) => Math.abs(p.x - lx) < gapX && Math.abs(p.y - ly) < 12);
-    const drawLabel = (px, py, text, color, anchorEnd) => {
-      const tx = anchorEnd ? px + 3 : px;
+    const drawLabel = (px, py, text, color, anchor) => {
+      const mode = anchor === 'end' ? 'end' : anchor === 'start' ? 'start' : 'middle';
+      const tx = mode === 'end' ? px + 3 : mode === 'start' ? px + 7 : px;
       const candidates = [py - 9, py + 18, py - 22, py + 31, py - 35];
-      let ty = candidates.find((cy) => cy > 4 && cy < H - pad.b + 2 && canPlace(tx, cy, anchorEnd ? 64 : 34));
+      let ty = candidates.find((cy) => cy > 4 && cy < H - pad.b + 2 && canPlace(tx, cy, mode === 'middle' ? 34 : 64));
       if (ty == null) ty = py - 9;
       placed.push({ x: tx, y: ty });
       svg.appendChild(svgEl('text', {
-        x: tx.toFixed(1), y: ty.toFixed(1), 'text-anchor': anchorEnd ? 'end' : 'middle',
+        x: tx.toFixed(1), y: ty.toFixed(1), 'text-anchor': mode,
         'font-size': labelFont, 'font-weight': 700, fill: color,
+        stroke: '#fffdf8', 'stroke-width': 3, 'paint-order': 'stroke',
       }, text));
     };
     const lastPointIndex = (s) => s.values.reduce((acc, v, i) => (v != null ? i : acc), -1);
@@ -1394,7 +1397,8 @@
       const lastIdx = lastPointIndex(s);
       s.values.forEach((v, i) => {
         if (v == null) return;
-        drawLabel(x(i), yOf(v), (s.raw && s.raw[i]) || String(v), s.color, i === lastIdx && i === n - 1);
+        const anchor = i === lastIdx && i === n - 1 ? 'end' : i === 0 && n > 1 ? 'start' : 'middle';
+        drawLabel(x(i), yOf(v), (s.raw && s.raw[i]) || String(v), s.color, anchor);
       });
     });
     series.forEach((s) => {
@@ -1402,7 +1406,8 @@
       const lastIdx = lastPointIndex(s);
       if (lastIdx < 0) return;
       const v = s.values[lastIdx];
-      drawLabel(x(lastIdx), yOf(v), (s.raw && s.raw[lastIdx]) || String(v), s.color, lastIdx === n - 1);
+      const anchor = lastIdx === n - 1 ? 'end' : lastIdx === 0 && n > 1 ? 'start' : 'middle';
+      drawLabel(x(lastIdx), yOf(v), (s.raw && s.raw[lastIdx]) || String(v), s.color, anchor);
     });
 
     container.appendChild(svg);
